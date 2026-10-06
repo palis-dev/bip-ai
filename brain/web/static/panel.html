@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bip · painel</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23221e1c'/%3E%3Ccircle cx='22' cy='28' r='8' fill='%23f2c14e'/%3E%3Ccircle cx='42' cy='28' r='8' fill='%23f2c14e'/%3E%3Cpath d='M22 44q10 8 20 0' stroke='%23f2c14e' stroke-width='4' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="face">
+        <svg width="26" height="26" viewBox="0 0 64 64" aria-hidden="true">
+          <g id="eyes"><circle cx="22" cy="28" r="8" fill="#f2c14e"/><circle cx="42" cy="28" r="8" fill="#f2c14e"/></g>
+          <path d="M22 44q10 8 20 0" stroke="#f2c14e" stroke-width="4" fill="none" stroke-linecap="round"/>
+        </svg>
+      </div>
+      <div><h1 id="brand-name">Bip</h1><small>painel do robô</small></div>
+    </div>
+    <nav class="nav" id="nav">
+      <a href="#/inicio" data-page="inicio"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 11.5 12 4l9 7.5"/><path d="M5 10v10h14V10"/></svg>Início</a>
+      <a href="#/personalidade" data-page="personalidade"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="4"/><path d="M4 20c1-4 4-6 8-6s7 2 8 6"/></svg>Personalidade</a>
+      <a href="#/cerebro" data-page="cerebro"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 4a3 3 0 0 0-3 3v1a3 3 0 0 0-2 3 3 3 0 0 0 2 3v1a3 3 0 0 0 3 3h1V4H9zM15 4a3 3 0 0 1 3 3v1a3 3 0 0 1 2 3 3 3 0 0 1-2 3v1a3 3 0 0 1-3 3h-1V4h1z"/></svg>Cérebro<span class="count" id="count-facts"></span></a>
+      <a href="#/familia" data-page="familia"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="8" cy="7" r="3"/><circle cx="17" cy="9" r="2.4"/><path d="M2 20c.6-4 3-6 6-6s5.4 2 6 6"/><path d="M14 19c.4-3 1.6-4.4 3-4.4s2.6 1.4 3 4.4"/></svg>Família<span class="count" id="count-children"></span></a>
+      <a href="#/sentimento" data-page="sentimento"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.5A4 4 0 0 1 19 10c0 5.5-7 10-7 10z"/><path d="M5 12h3l2-3 2 6 2-4h5"/></svg>Sentimento</a>
+      <a href="#/evolucao" data-page="evolucao"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 3c0 6 10 6 10 12M17 3c0 6-10 6-10 12"/><path d="M8 6h8M8 12h8M7 18h10M7 21h10"/></svg>Evolução<span class="count" id="count-pending"></span></a>
+      <a href="#/codigo" data-page="codigo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 4l-3 16"/></svg>Código<span class="count" id="count-code"></span></a>
+    </nav>
+    <div class="foot">
+      <div><span class="dot" id="live-dot"></span><span id="live-text">conectando…</span></div>
+      <div id="foot-models" class="small"></div>
+      <div class="small"><kbd>espaço</kbd> fala com o robô na janela · <a href="/api/docs" target="_blank">API</a></div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div class="topbar">
+      <div><h2 id="page-title">Início</h2><div class="sub" id="page-sub"></div></div>
+      <div class="spacer"></div>
+      <div class="chips" id="top-chips"></div>
+    </div>
+    <section id="page" class="fade-in"></section>
+  </main>
+</div>
+
+<div class="scrim" id="scrim"></div>
+<aside class="drawer" id="drawer"><header><h3 id="drawer-title">—</h3><div class="spacer" style="flex:1"></div><button class="btn ghost icon" id="drawer-close" aria-label="fechar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header><div class="body" id="drawer-body"></div><footer id="drawer-foot"></footer></aside>
+<div class="modal" id="modal"><div class="box" id="modal-box"></div></div>
+<div class="toasts" id="toasts"></div>
+<audio id="agent-audio" autoplay></audio>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

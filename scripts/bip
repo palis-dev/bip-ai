@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# O Bip em casa: o notebook vira o servidor e qualquer aparelho da rede (iPhone, iPad, Android, TV, outro computador)
+# abre o Bip no navegador — rosto e corpo animados, voz, câmera emprestada. ./scripts/bip --fake para ver sem Ollama.
+set -euo pipefail
+source "$(dirname "$0")/_env.sh"
+cd "$ROOT"
+PY="$ROOT/.venv/bin/python"
+[ -x "$PY" ] || { echo "ambiente não encontrado; rode ./scripts/fix_env.sh"; exit 1; }
+"$PY" -c "import fastapi, uvicorn" 2>/dev/null || { echo "instalando fastapi/uvicorn…"; "$PY" -m pip install -q -e "$ROOT" || true; }
+# HTTPS da casa (microfone/câmera no celular), QR no terminal e bip.local na rede
+"$PY" -c "import cryptography, segno, zeroconf" 2>/dev/null || { echo "instalando cryptography, segno e zeroconf (HTTPS, QR e bip.local)…"; "$PY" -m pip install -q "cryptography>=42" "segno>=1.6" "zeroconf>=0.130" || true; }
+"$PY" -c "import pytest" 2>/dev/null || { "$PY" -m pip install -q "pytest>=8" || true; }
+if [ "${ROBO_SEM_SUPERVISOR:-0}" = "1" ]; then exec "$PY" -m brain.home.run "$@"; fi
+exec "$PY" -m brain.selfcode.supervisor -- "$PY" -m brain.home.run "$@"

@@ -1,0 +1,53 @@
+[project]
+name = "robo-brain"
+version = "0.1.0"
+description = "Cérebro de um mini robô fofo: LLM local (Qwen3.5), memória semântica em camadas, roteador local/nuvem e guardrails."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+    "openai>=1.60",
+    "httpx>=0.27",
+    "numpy>=1.26",
+    "scikit-learn>=1.4",
+    "joblib>=1.3",
+    "pydantic>=2.6",
+    "pydantic-settings>=2.2",
+    "rich>=13.7",
+    "python-dotenv>=1.0",
+    "sqlite-vec>=0.1.6",
+    "fastapi>=0.110",
+    "uvicorn>=0.27",
+    "cryptography>=42",
+    "segno>=1.6",
+    "zeroconf>=0.130",
+    "beautifulsoup4>=4.12",
+    "lxml>=5.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "pillow>=10"]
+sim = ["opencv-python>=4.8,<5", "pillow>=10"]
+voice = ["sounddevice>=0.4.6", "faster-whisper>=1.0", "websockets>=13", "sherpa-onnx>=1.10"]
+
+[project.scripts]
+robo = "brain.cli:main"
+robo-sim = "brain.sim.run:main"
+robo-painel = "brain.web.app:main"
+bip = "brain.home.run:main"
+
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["brain*"]
+
+[tool.setuptools.package-data]
+"brain.router" = ["data/*.jsonl"]
+"brain.web" = ["static/*", "static/home/*", "static/home/icons/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+pythonpath = ["."]

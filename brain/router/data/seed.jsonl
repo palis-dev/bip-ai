@@ -1,0 +1,130 @@
+{"texto": "Oi Bip, bom dia!", "rota": "local", "memoria": 0.3}
+{"texto": "Boa noite, vou dormir. Até amanhã!", "rota": "local", "memoria": 0.3}
+{"texto": "Tô cansado hoje, foi um dia longo", "rota": "local", "memoria": 0.4}
+{"texto": "Tô feliz, consegui terminar o projeto!", "rota": "local", "memoria": 0.5}
+{"texto": "Como foi seu dia?", "rota": "local", "memoria": 0.3}
+{"texto": "Tá tudo bem com você?", "rota": "local", "memoria": 0.2}
+{"texto": "Qual é o seu nome?", "rota": "local", "memoria": 0.6}
+{"texto": "Quantos anos você tem?", "rota": "local", "memoria": 0.5}
+{"texto": "Você gosta de música?", "rota": "local", "memoria": 0.4}
+{"texto": "Você tem medo do escuro?", "rota": "local", "memoria": 0.3}
+{"texto": "Te amo, Bip", "rota": "local", "memoria": 0.3}
+{"texto": "Conta uma piada curta", "rota": "local", "memoria": 0.1}
+{"texto": "Canta parabéns pra mim", "rota": "local", "memoria": 0.4}
+{"texto": "Diz oi pra Larissa", "rota": "local", "memoria": 0.7, "pessoas": 1}
+{"texto": "Qual é o nome da minha noiva?", "rota": "local", "memoria": 0.8, "pessoas": 1}
+{"texto": "Quem é a Larissa?", "rota": "local", "memoria": 0.8, "pessoas": 1}
+{"texto": "Lembra o que eu te contei sobre meu pai?", "rota": "local", "memoria": 0.75, "pessoas": 1}
+{"texto": "Você sabe como eu gosto do meu café?", "rota": "local", "memoria": 0.7}
+{"texto": "Você lembra qual cor eu mais gosto?", "rota": "local", "memoria": 0.7}
+{"texto": "Me conta algo que você sabe sobre mim", "rota": "local", "memoria": 0.8}
+{"texto": "O que a gente conversou ontem?", "rota": "local", "memoria": 0.6}
+{"texto": "Qual dia é meu aniversário?", "rota": "local", "memoria": 0.8}
+{"texto": "Meu pai se chama Antônio e mora em Contagem", "rota": "local", "memoria": 0.5, "pessoas": 1}
+{"texto": "Minha mãe chega amanhã de viagem", "rota": "local", "memoria": 0.6, "pessoas": 1}
+{"texto": "Hoje eu almocei com a Larissa num japonês novo", "rota": "local", "memoria": 0.6, "pessoas": 1}
+{"texto": "Eu trabalho com engenharia de software", "rota": "local", "memoria": 0.5}
+{"texto": "Sou de Minas, de Belo Horizonte", "rota": "local", "memoria": 0.5}
+{"texto": "Me chama de Leo, tá?", "rota": "local", "memoria": 0.5}
+{"texto": "Me lembra que amanhã tem dentista às 9", "rota": "local", "memoria": 0.4}
+{"texto": "Anota aí: a senha do wi-fi da casa da minha mãe é a mesma da nossa", "rota": "local", "memoria": 0.5, "pessoas": 1}
+{"texto": "Me dá uma ideia de presente pra minha mãe", "rota": "local", "memoria": 0.7, "pessoas": 1}
+{"texto": "Me ajuda a escolher: pizza ou sushi hoje?", "rota": "local", "memoria": 0.5}
+{"texto": "Que horas você acha que eu devia dormir?", "rota": "local", "memoria": 0.5}
+{"texto": "Qual a capital da França?", "rota": "local", "memoria": 0.1}
+{"texto": "Quanto é 7 vezes 8?", "rota": "local", "memoria": 0.1}
+{"texto": "Traduz 'bom dia' pro inglês", "rota": "local", "memoria": 0.1}
+{"texto": "Como se diz obrigado em japonês?", "rota": "local", "memoria": 0.1}
+{"texto": "O que é fotossíntese, rapidinho?", "rota": "local", "memoria": 0.1}
+{"texto": "Qual é a cor do céu?", "rota": "local", "memoria": 0.1}
+{"texto": "Quantas patas tem uma aranha?", "rota": "local", "memoria": 0.1}
+{"texto": "Me diz um animal que começa com a letra Z", "rota": "local", "memoria": 0.1}
+{"texto": "Qual o plural de cidadão?", "rota": "local", "memoria": 0.1}
+{"texto": "Você prefere gato ou cachorro?", "rota": "local", "memoria": 0.3}
+{"texto": "Me conta uma curiosidade sobre o espaço", "rota": "local", "memoria": 0.1}
+{"texto": "Sugere um nome fofo pra um gatinho", "rota": "local", "memoria": 0.2}
+{"texto": "A Larissa adora chocolate meio amargo", "rota": "local", "memoria": 0.6, "pessoas": 1}
+{"texto": "Meu irmão vem jantar no sábado", "rota": "local", "memoria": 0.5, "pessoas": 1}
+{"texto": "Qual era o nome do cachorro da minha avó?", "rota": "local", "memoria": 0.75, "pessoas": 1}
+{"texto": "Eu não gosto de coentro", "rota": "local", "memoria": 0.5}
+{"texto": "Tô com saudade da minha mãe", "rota": "local", "memoria": 0.7, "pessoas": 1}
+{"texto": "Me faz companhia um pouco?", "rota": "local", "memoria": 0.2}
+{"texto": "Você se lembra de onde eu trabalho?", "rota": "local", "memoria": 0.8}
+{"texto": "Qual foi a última coisa que eu te pedi pra lembrar?", "rota": "local", "memoria": 0.7}
+{"texto": "Bip, dorme um pouco, já é tarde", "rota": "local", "memoria": 0.3}
+{"texto": "Que dia da semana é hoje?", "rota": "local", "memoria": 0.1}
+{"texto": "Se eu tenho 3 reuniões de 45 minutos começando às 14h, que horas termino?", "rota": "local_think", "memoria": 0.2}
+{"texto": "Quanto é 15% de 240?", "rota": "local_think", "memoria": 0.1}
+{"texto": "Tenho 120 reais, gastei 35 no mercado e 48 na farmácia. Quanto sobrou?", "rota": "local_think", "memoria": 0.1}
+{"texto": "Qual a melhor ordem pra lavar roupa, cozinhar e tomar banho se o jantar é às 20h?", "rota": "local_think", "memoria": 0.3}
+{"texto": "Se um trem sai às 8h a 60 km/h e outro às 9h a 90 km/h, quando o segundo alcança o primeiro?", "rota": "local_think", "memoria": 0.1}
+{"texto": "Me ajuda a montar um cronograma de estudos de 2 horas por dia pra essa semana", "rota": "local_think", "memoria": 0.3}
+{"texto": "O que é mais pesado, 1 kg de algodão ou 1 kg de ferro? Explica por quê", "rota": "local_think", "memoria": 0.1}
+{"texto": "Monta uma lista de compras pra um jantar pra 4 pessoas", "rota": "local_think", "memoria": 0.3}
+{"texto": "Como eu organizo minha semana se trabalho de manhã e estudo à noite?", "rota": "local_think", "memoria": 0.4}
+{"texto": "Resolva: x + 5 = 12", "rota": "local_think", "memoria": 0.1}
+{"texto": "Quantas horas de sono eu tive se dormi às 23h40 e acordei às 6h15?", "rota": "local_think", "memoria": 0.2}
+{"texto": "Me ajuda a decidir se compro um carro usado ou novo, listando prós e contras", "rota": "local_think", "memoria": 0.2}
+{"texto": "Se eu economizar 300 reais por mês, em quanto tempo junto 5 mil?", "rota": "local_think", "memoria": 0.2}
+{"texto": "Converta 72 graus Fahrenheit pra Celsius", "rota": "local_think", "memoria": 0.1}
+{"texto": "Quantos dias faltam pro Natal se hoje é 3 de outubro?", "rota": "local_think", "memoria": 0.1}
+{"texto": "Que número vem depois na sequência 2, 4, 8, 16?", "rota": "local_think", "memoria": 0.1}
+{"texto": "Explica passo a passo como fazer arroz soltinho", "rota": "local_think", "memoria": 0.1}
+{"texto": "Qual a estratégia pra nunca perder no jogo da velha?", "rota": "local_think", "memoria": 0.1}
+{"texto": "Me ajuda a montar uma rotina de exercícios simples de 20 minutos", "rota": "local_think", "memoria": 0.3}
+{"texto": "Tenho 3 caixas, uma com 2 maçãs, outra com 5 e outra vazia. Como divido igualmente entre 7 amigos?", "rota": "local_think", "memoria": 0.1}
+{"texto": "Quanto dá 12 dividido por 0,25?", "rota": "local_think", "memoria": 0.1}
+{"texto": "Me ajuda a planejar a viagem de fim de semana: saio sexta às 18h e volto domingo", "rota": "local_think", "memoria": 0.4}
+{"texto": "Se a pizza tem 8 fatias e somos 3 pessoas, quantas fatias cada um come pra sobrar 2?", "rota": "local_think", "memoria": 0.1}
+{"texto": "Qual a chance de tirar dois seis seguidos num dado?", "rota": "local_think", "memoria": 0.1}
+{"texto": "Compare rapidamente: é melhor acordar 6h ou 7h se preciso sair 7h40 e levo 50 min pra ficar pronto?", "rota": "local_think", "memoria": 0.3}
+{"texto": "Me explica a lógica: todo A é B, alguns B são C. Posso dizer que algum A é C?", "rota": "local_think", "memoria": 0.1}
+{"texto": "Quantos litros de água cabem numa caixa de 50 por 40 por 30 centímetros?", "rota": "local_think", "memoria": 0.1}
+{"texto": "Me ajuda a dividir a conta: 184 reais entre 5 pessoas com 10% de gorjeta", "rota": "local_think", "memoria": 0.1}
+{"texto": "Qual a ordem ideal pra visitar mercado, correio e farmácia se o correio fecha às 17h?", "rota": "local_think", "memoria": 0.2}
+{"texto": "Quais são as últimas notícias sobre inteligência artificial?", "rota": "cloud", "memoria": 0.1}
+{"texto": "Qual a cotação do dólar hoje?", "rota": "cloud", "memoria": 0.1}
+{"texto": "Como está o clima em Belo Horizonte agora?", "rota": "cloud", "memoria": 0.1}
+{"texto": "Qual é a previsão do tempo pra amanhã em São Paulo?", "rota": "cloud", "memoria": 0.1}
+{"texto": "Que filmes estão em cartaz nesse fim de semana?", "rota": "cloud", "memoria": 0.1}
+{"texto": "Quem ganhou o último jogo do Cruzeiro?", "rota": "cloud", "memoria": 0.1}
+{"texto": "Quem é o presidente atual da Argentina?", "rota": "cloud", "memoria": 0.1}
+{"texto": "Quais as datas das próximas eleições no Brasil?", "rota": "cloud", "memoria": 0.1}
+{"texto": "Qual o melhor celular pra comprar em 2026?", "rota": "cloud", "memoria": 0.1}
+{"texto": "Me dá um resumo das principais mudanças do Python 3.14", "rota": "cloud", "memoria": 0.1}
+{"texto": "Explique em detalhes como funciona o mecanismo de atenção dos transformers", "rota": "cloud", "memoria": 0.1}
+{"texto": "Me explique a teoria da relatividade geral, com as equações", "rota": "cloud", "memoria": 0.1}
+{"texto": "Explique como funciona a criptografia RSA com um exemplo numérico completo", "rota": "cloud", "memoria": 0.1}
+{"texto": "Explique a diferença entre LLM, VLM e modelos de difusão com exemplos atuais", "rota": "cloud", "memoria": 0.1}
+{"texto": "Quais são as melhores práticas de arquitetura de microsserviços?", "rota": "cloud", "memoria": 0.1}
+{"texto": "Faça uma análise comparativa entre PostgreSQL e MongoDB para um sistema de alta escala", "rota": "cloud", "memoria": 0.1}
+{"texto": "Escreva um código em Python que leia um CSV e gere um gráfico de barras", "rota": "cloud", "memoria": 0.1}
+{"texto": "Escreva uma função SQL que calcule a mediana de uma coluna", "rota": "cloud", "memoria": 0.1}
+{"texto": "Me ajuda a debugar: minha API em FastAPI retorna 422 em todo POST, o que pode ser?", "rota": "cloud", "memoria": 0.1}
+{"texto": "Escreva um poema de 20 versos sobre o outono em Minas", "rota": "cloud", "memoria": 0.1}
+{"texto": "Escreva uma história infantil de 500 palavras sobre um robô que aprende a cozinhar", "rota": "cloud", "memoria": 0.1}
+{"texto": "Resuma a história do Império Romano em 5 parágrafos", "rota": "cloud", "memoria": 0.1}
+{"texto": "Monte um plano de negócios para uma cafeteria pequena", "rota": "cloud", "memoria": 0.1}
+{"texto": "Me explica a diferença entre Simples Nacional e Lucro Presumido", "rota": "cloud", "memoria": 0.1}
+{"texto": "Como funciona a legislação trabalhista brasileira sobre férias?", "rota": "cloud", "memoria": 0.1}
+{"texto": "Quais as regras atuais para tirar passaporte no Brasil?", "rota": "cloud", "memoria": 0.1}
+{"texto": "Quais os sintomas de dengue e quando procurar um médico?", "rota": "cloud", "memoria": 0.1}
+{"texto": "Quais os efeitos colaterais do ibuprofeno?", "rota": "cloud", "memoria": 0.1}
+{"texto": "Traduza este texto técnico para o inglês mantendo os termos jurídicos: o contrato de prestação de serviços prevê rescisão unilateral", "rota": "cloud", "memoria": 0.1}
+{"texto": "Faça uma revisão detalhada e sugira melhorias neste parágrafo do meu artigo sobre aprendizado por reforço", "rota": "cloud", "memoria": 0.1}
+{"texto": "Qual a história completa da Copa do Mundo de 2026?", "rota": "cloud", "memoria": 0.1}
+{"texto": "Quais foram os lançamentos de modelos de IA desta semana?", "rota": "cloud", "memoria": 0.1}
+{"texto": "Explique detalhadamente o que é entropia em termodinâmica e em teoria da informação, com fórmulas", "rota": "cloud", "memoria": 0.1}
+{"texto": "Me dá uma receita completa de pão de fermentação natural com tempos e temperaturas", "rota": "cloud", "memoria": 0.1}
+{"texto": "Compare os planos de internet fibra disponíveis em Belo Horizonte", "rota": "cloud", "memoria": 0.1}
+{"texto": "Qual o preço médio do aluguel de um apartamento de 2 quartos em BH hoje?", "rota": "cloud", "memoria": 0.1}
+{"texto": "Escreva um e-mail formal pedindo prorrogação de prazo pro cliente, em inglês", "rota": "cloud", "memoria": 0.2}
+{"texto": "Quais vacinas são obrigatórias pra viajar pra Tailândia?", "rota": "cloud", "memoria": 0.1}
+{"texto": "Me explica como configurar um cluster Kubernetes do zero", "rota": "cloud", "memoria": 0.1}
+{"texto": "Quais as diferenças entre os modelos Qwen3.5 e Qwen3?", "rota": "cloud", "memoria": 0.1}
+{"texto": "Quanto custa o ingresso do Rock in Rio esse ano?", "rota": "cloud", "memoria": 0.1}
+{"texto": "Me explique o conflito histórico entre Israel e Palestina de forma completa", "rota": "cloud", "memoria": 0.1}
+{"texto": "Gere 10 ideias de roteiro pra reels sobre machine learning, com gancho e CTA", "rota": "cloud", "memoria": 0.2}
+{"texto": "Escreva um script em bash que faça backup incremental com rsync e rotação semanal", "rota": "cloud", "memoria": 0.1}
+{"texto": "Qual a diferença entre a vacina da gripe trivalente e quadrivalente?", "rota": "cloud", "memoria": 0.1}
+{"texto": "Prove que a raiz quadrada de 2 é irracional", "rota": "cloud", "memoria": 0.1}

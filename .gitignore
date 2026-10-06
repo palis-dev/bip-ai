@@ -1,0 +1,29 @@
+.env
+data/*.db
+data/*.db-*
+data/*.joblib
+data/*.jsonl
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+.venv/
+data/models/*.onnx
+.venv.nosync/
+*.nosync/
+
+# macOS
+.DS_Store
+# ambiente local (o .venv pode ser um link para .venv.nosync)
+.venv
+.venv */
+# configurações e worktrees locais do Claude Code
+.claude/
+# backups, entregas e rascunhos locais
+_delivery/
+_backups/
+_to_delete/
+Claude outputs/
+*.tgz

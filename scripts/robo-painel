@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Abre só o painel web (sem câmera/voz) com o Python do projeto. Útil para mexer na memória e no perfil
+# enquanto o robô está desligado, ou para mostrar o painel numa tela separada.
+set -euo pipefail
+source "$(dirname "$0")/_env.sh"
+cd "$ROOT"
+PY="$ROOT/.venv/bin/python"
+[ -x "$PY" ] || { echo "ambiente não encontrado; rode ./scripts/fix_env.sh"; exit 1; }
+"$PY" -c "import fastapi, uvicorn" 2>/dev/null || { echo "instalando fastapi/uvicorn…"; "$PY" -m pip install -q -e "$ROOT"; }
+# o Bip testa as próprias mudanças de código (pipeline auto-evolutivo) antes de mostrá-las: precisa do pytest
+"$PY" -c "import pytest" 2>/dev/null || { echo "instalando pytest (o Bip testa as próprias mudanças de código)…"; "$PY" -m pip install -q "pytest>=8" || true; }
+# supervisor: reinicia quando você aprova uma mudança de código e desfaz sozinho se ela impedir o Bip de subir
+# (ROBO_SEM_SUPERVISOR=1 roda direto, sem rollback automático)
+if [ "${ROBO_SEM_SUPERVISOR:-0}" = "1" ]; then exec "$PY" -m brain.web.app "$@"; fi
+exec "$PY" -m brain.selfcode.supervisor -- "$PY" -m brain.web.app "$@"

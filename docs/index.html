@@ -1,0 +1,1670 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Como o Bip funciona: um mini robô de estimação com cérebro local, memória em grafo, roteador local/nuvem e emoções por pessoa, explicado camada por camada.">
+<meta name="theme-color" content="#0d0b09">
+<meta property="og:title" content="Bip, camada a camada">
+<meta property="og:description" content="Um mini robô fofo que conversa, lembra da família e sente diferente com cada pessoa. Cérebro local num Mac M1 de 16 GB.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='20' fill='%232a2119'/%3E%3Crect x='10' y='20' width='44' height='32' rx='13' fill='%23f2ebe1'/%3E%3Crect x='15.5' y='25' width='33' height='22' rx='9' fill='%23120f0d'/%3E%3Crect x='23' y='30' width='5' height='9' rx='2.5' fill='%23f5c451'/%3E%3Crect x='36' y='30' width='5' height='9' rx='2.5' fill='%23f5c451'/%3E%3Ccircle cx='32' cy='10' r='3.4' fill='%23f5c451'/%3E%3C/svg%3E">
+<title>Bip, camada a camada</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Fredoka:wdth,wght@75..125,300..700&family=Nunito:ital,wght@0,400..800;1,400&display=swap">
+<style>
+/* Layout: uma coluna de leitura com um trilho fixo das camadas em telas largas.
+   O topo é o rosto de verdade do Bip; a pilha explodida é o índice.
+   Escuro de propósito: são as cores da tela do Bip (app da casa), em qualquer tema. */
+:root {
+  color-scheme: dark;
+  --bg: #0d0b09;
+  --bg-2: #15120f;
+  --bg-3: #1f1a16;
+  --screen: #120f0d;
+  --line: rgba(255, 238, 214, 0.09);
+  --line-2: rgba(255, 238, 214, 0.17);
+  --ink: #f7efe2;
+  --ink-2: #cdc2b1;
+  --muted: #958a7b;
+  --amber: #f5c451;   /* olhos do Bip · falando */
+  --amber-2: #ffe39a;
+  --amber-ink: #1d1503;
+  --teal: #6fe3c1;    /* ouvindo */
+  --violet: #a99bff;  /* pensando */
+  --rose: #ff8fa3;    /* bastidores */
+  --sage: #bcd68a;    /* casa: a antena do mascote */
+  --shell: #f2ebe1;
+  --shell-2: #d8cdbf;
+  --display: "Fredoka", ui-rounded, "SF Pro Rounded", "Nunito", system-ui, sans-serif;
+  --body: "Nunito", ui-rounded, "SF Pro Rounded", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "DM Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  --c: var(--amber);
+}
+
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--body);
+  font-size: 17px;
+  line-height: 1.62;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+a { color: inherit; }
+img, svg, canvas { max-width: 100%; }
+code { font-family: var(--mono); font-size: .88em; }
+:focus-visible { outline: 2px solid var(--amber); outline-offset: 3px; border-radius: 8px; }
+h1, h2, h3, h4 { text-wrap: balance; }
+p { text-wrap: pretty; }
+
+.wrap { width: 100%; max-width: 1200px; margin-inline: auto; padding-inline: clamp(16px, 4vw, 44px); }
+.eyebrow { font-family: var(--mono); font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); margin: 0; }
+
+/* ------------------------------------------------------------ topo */
+.top { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-block: 22px; }
+.brand { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; font-family: var(--display); font-weight: 600; font-size: 22px; letter-spacing: -.01em; }
+.brand svg { width: 30px; height: 30px; flex: none; }
+.top nav { display: flex; gap: clamp(12px, 2.4vw, 28px); font-size: 14.5px; }
+.top nav a { text-decoration: none; color: var(--ink-2); }
+.top nav a:hover { color: var(--ink); }
+@media (max-width: 520px) { .top nav a.opt { display: none; } }
+
+/* ------------------------------------------------------------ hero */
+.hero { position: relative; display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr); gap: clamp(28px, 5vw, 72px); align-items: center; padding-block: clamp(24px, 5vw, 64px) clamp(40px, 6vw, 72px); }
+.hero::before { content: ""; position: absolute; inset: -40px 0 0; z-index: -1; pointer-events: none;
+  background-image: radial-gradient(rgba(255, 238, 214, .07) 1px, transparent 1.3px); background-size: 22px 22px;
+  -webkit-mask-image: radial-gradient(60% 70% at 70% 45%, #000 0%, transparent 75%); mask-image: radial-gradient(60% 70% at 70% 45%, #000 0%, transparent 75%); }
+.hero::after { content: ""; position: absolute; right: 4%; top: 8%; width: min(560px, 60vw); aspect-ratio: 1; z-index: -1; pointer-events: none;
+  background: radial-gradient(closest-side, rgba(245, 196, 81, .13), rgba(245, 196, 81, 0)); }
+.wordmark { font-family: var(--display); font-weight: 600; font-variation-settings: "wdth" 110; font-size: clamp(6.2rem, 17vw, 12.5rem); line-height: .8; letter-spacing: -.035em; margin: 18px 0 26px; }
+.wordmark span { color: var(--amber); }
+.lead { font-size: clamp(1.22rem, 2.1vw, 1.5rem); line-height: 1.42; font-weight: 600; color: var(--ink); max-width: 31ch; margin: 0 0 16px; }
+.sub { color: var(--ink-2); max-width: 46ch; margin: 0 0 30px; }
+.cta { display: flex; flex-wrap: wrap; gap: 12px; }
+.btn { display: inline-flex; align-items: center; gap: 8px; height: 48px; padding: 0 22px; border-radius: 99px; border: 1px solid var(--line-2); text-decoration: none; font-weight: 700; font-size: 15.5px; color: var(--ink); transition: transform .25s var(--ease), background .25s var(--ease); }
+.btn:hover { transform: translateY(-2px); background: var(--bg-3); }
+.btn.primary { background: var(--amber); color: var(--amber-ink); border-color: transparent; box-shadow: 0 14px 34px -14px rgba(245, 196, 81, .7); }
+.btn.primary:hover { background: var(--amber-2); }
+.btn svg { width: 18px; height: 18px; flex: none; fill: currentColor; }
+.gh-link { display: inline-flex; align-items: center; gap: 7px; }
+.gh-link svg { width: 16px; height: 16px; flex: none; fill: currentColor; }
+@media (max-width: 400px) { .top .gh-label { display: none; } }
+
+/* o robô: casca creme, tela escura, olhos âmbar (as cores do corpo no app) */
+.bot { position: relative; width: min(100%, 470px); margin: 0 auto; padding: 54px 34px 34px; }
+.antenna { position: absolute; left: 50%; top: 6px; width: 10px; height: 52px; transform: translateX(-50%); }
+.antenna::before { content: ""; position: absolute; left: 2px; top: 18px; width: 6px; height: 36px; border-radius: 6px; background: linear-gradient(90deg, #e9e0d3, #c9bdae); }
+.antenna i { position: absolute; left: 50%; top: 0; width: 22px; height: 22px; transform: translateX(-50%); border-radius: 50%; background: radial-gradient(circle at 35% 30%, var(--amber-2), var(--amber) 55%, #d39a1d); box-shadow: 0 0 22px rgba(245, 196, 81, .6); animation: beacon 3.2s ease-in-out infinite; }
+@keyframes beacon { 0%, 100% { box-shadow: 0 0 10px rgba(245, 196, 81, .35); } 50% { box-shadow: 0 0 30px rgba(245, 196, 81, .8); } }
+.ear { position: absolute; top: 40%; width: 7.5%; height: 30%; border-radius: 99px; background: linear-gradient(180deg, #ece4d8, #bfb3a3); box-shadow: inset 0 -6px 10px rgba(110, 92, 72, .25); }
+.ear.l { left: 2.5%; }
+.ear.r { right: 2.5%; }
+.head { position: relative; aspect-ratio: 1.3; border-radius: 34% / 40%; padding: 7.5%; max-width: 100%;
+  background: linear-gradient(160deg, #fffaf2 0%, var(--shell) 45%, var(--shell-2) 100%);
+  box-shadow: 0 50px 80px -34px rgba(0, 0, 0, .8), inset 0 -12px 26px rgba(120, 100, 80, .28), inset 0 8px 16px rgba(255, 255, 255, .75); }
+.screen-btn { position: relative; display: block; width: 100%; height: 100%; padding: 0; border: 0; cursor: pointer; border-radius: 31% / 38%; overflow: hidden;
+  background: radial-gradient(120% 90% at 50% 30%, #1d1712 0%, var(--screen) 70%);
+  box-shadow: inset 0 0 0 3px rgba(0, 0, 0, .35), inset 0 12px 30px rgba(0, 0, 0, .65); }
+.screen-btn::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(155deg, rgba(255, 255, 255, .08), rgba(255, 255, 255, 0) 38%); }
+.screen-btn canvas, .emo-screen canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.screen-btn:focus-visible { outline-offset: 6px; border-radius: 31% / 38%; }
+.screen-tag { position: absolute; left: 50%; bottom: 7%; transform: translateX(-50%); font-family: var(--mono); font-size: 12px; color: rgba(245, 196, 81, .72); pointer-events: none; white-space: nowrap; }
+.floor { position: absolute; left: 18%; right: 18%; bottom: 8px; height: 26px; border-radius: 50%; background: radial-gradient(closest-side, rgba(0, 0, 0, .6), rgba(0, 0, 0, 0)); z-index: -1; }
+.bot-cap { text-align: center; font-family: var(--mono); font-size: 12px; color: var(--muted); margin: 6px 0 0; }
+
+.spec { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); margin: 0 auto; border-block: 1px solid var(--line); }
+.spec div { padding: 18px 16px 18px 0; min-width: 0; }
+.spec dt { font-family: var(--mono); font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+.spec dd { margin: 4px 0 0; font-family: var(--display); font-weight: 500; font-size: 1.08rem; line-height: 1.3; }
+@media (max-width: 980px) { .spec { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .spec { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 860px) {
+  .hero { grid-template-columns: minmax(0, 1fr); }
+  .bot { width: min(100%, 400px); }
+}
+
+/* ------------------------------------------------------------ pilha (índice) */
+.stack-sec { display: grid; grid-template-columns: minmax(0, .92fr) minmax(0, 1.08fr); gap: clamp(36px, 6vw, 84px); align-items: start; padding-block: clamp(64px, 9vw, 120px); scroll-margin-top: 12px; }
+.sec-h2 { font-family: var(--display); font-weight: 600; font-size: clamp(2.2rem, 4.6vw, 3.4rem); line-height: 1.02; letter-spacing: -.015em; margin: 14px 0 20px; }
+.stack-intro p { color: var(--ink-2); max-width: 50ch; margin: 0 0 14px; }
+.stack-intro .key { color: var(--ink); }
+.exchange { display: grid; gap: 10px; margin: 28px 0 24px; max-width: 30rem; }
+.msg { padding: 13px 18px 14px; border-radius: 22px; font-size: 1.06rem; line-height: 1.45; }
+.msg .who { display: block; font-family: var(--mono); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); margin-bottom: 3px; }
+.msg.user { justify-self: start; background: var(--bg-3); border: 1px solid var(--line); border-bottom-left-radius: 7px; }
+.msg.bip { justify-self: end; background: color-mix(in srgb, var(--amber) 11%, var(--bg-2)); border: 1px solid color-mix(in srgb, var(--amber) 32%, transparent); border-bottom-right-radius: 7px; }
+.msg .tag { font-family: var(--mono); font-size: .86em; color: var(--amber); }
+.swatches { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+
+.state { display: inline-flex; align-items: center; gap: 8px; height: 28px; padding: 0 12px; border-radius: 99px; border: 1px solid var(--line-2); background: var(--bg-2); font-family: var(--mono); font-size: 12px; color: var(--ink-2); white-space: nowrap; }
+.state i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 4px color-mix(in srgb, var(--c) 18%, transparent); animation: pulse 1.6s ease-in-out infinite; }
+@keyframes pulse { 0%, 100% { opacity: .5; transform: scale(.85); } 50% { opacity: 1; transform: scale(1.1); } }
+
+.stack { --pw: 220px; list-style: none; margin: 0; padding: 0; position: relative; }
+.stack::before { content: ""; position: absolute; left: calc(var(--pw) / 2); top: 24px; bottom: 34px; border-left: 1.5px dashed var(--line-2); }
+.plate-row { position: relative; margin-top: calc(var(--pw) * -.2); }
+.plate-row:first-child { margin-top: 0; }
+.plate-row:nth-child(1) { z-index: 5; } .plate-row:nth-child(2) { z-index: 4; } .plate-row:nth-child(3) { z-index: 3; } .plate-row:nth-child(4) { z-index: 2; } .plate-row:nth-child(5) { z-index: 1; }
+.plate-link { display: grid; grid-template-columns: var(--pw) minmax(0, 1fr); align-items: center; gap: clamp(14px, 2.6vw, 30px); text-decoration: none; border-radius: 18px; }
+.plate { display: block; width: var(--pw); aspect-ratio: 240 / 150; color: var(--c); transition: transform .4s var(--ease), filter .4s var(--ease); animation: bob 7s ease-in-out infinite; }
+.plate-row:nth-child(2) .plate { animation-delay: -1.4s; } .plate-row:nth-child(3) .plate { animation-delay: -2.8s; } .plate-row:nth-child(4) .plate { animation-delay: -4.2s; } .plate-row:nth-child(5) .plate { animation-delay: -5.6s; }
+@keyframes bob { 0%, 100% { translate: 0 0; } 50% { translate: 0 -4px; } }
+.plate-link:hover .plate, .plate-link:focus-visible .plate { transform: translateY(-10px); filter: drop-shadow(0 14px 22px color-mix(in srgb, var(--c) 38%, transparent)); }
+.plate-label { display: grid; gap: 2px; padding-block: 8px; min-width: 0; }
+.pl-top { display: flex; align-items: baseline; gap: 10px; }
+.pl-num { font-family: var(--display); font-weight: 400; font-variation-settings: "wdth" 80; font-size: 1.2rem; color: var(--c); }
+.pl-name { font-family: var(--display); font-weight: 600; font-size: 1.55rem; line-height: 1.1; transition: color .25s; }
+.plate-link:hover .pl-name { color: var(--c); }
+.pl-layers { font-family: var(--mono); font-size: 12.5px; color: var(--ink-2); }
+.pl-desc { font-size: 14.5px; line-height: 1.45; color: var(--muted); }
+@media (max-width: 980px) { .stack-sec { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 560px) { .stack { --pw: 124px; } .pl-name { font-size: 1.3rem; } .pl-desc { display: none; } }
+@media (prefers-reduced-motion: reduce) { .plate, .state i, .antenna i { animation: none; } }
+
+/* ------------------------------------------------------------ página com trilho */
+.page { display: grid; grid-template-columns: minmax(0, 1fr); }
+.rail { display: none; }
+@media (min-width: 1180px) {
+  .page { grid-template-columns: 196px minmax(0, 1fr); gap: 64px; }
+  .rail { display: block; position: sticky; top: 24px; align-self: start; max-height: calc(100vh - 48px); overflow-y: auto; padding-block: 120px 24px; scrollbar-width: none; }
+}
+.rail ol { list-style: none; margin: 0; padding: 0; }
+.rail-g { font-family: var(--mono); font-size: 10.5px; letter-spacing: .16em; text-transform: uppercase; color: var(--muted); margin: 18px 0 6px; }
+.rail-g:first-child { margin-top: 0; }
+.rail a { display: flex; align-items: center; gap: 10px; padding: 4px 0; text-decoration: none; font-size: 14px; color: var(--muted); transition: color .2s; }
+.rail a:hover { color: var(--ink-2); }
+.rail a i { width: 7px; height: 7px; border-radius: 50%; flex: none; background: color-mix(in srgb, var(--c) 35%, transparent); transition: background .2s, box-shadow .2s; }
+.rail a span { font-family: var(--mono); font-size: 11px; width: 18px; }
+.rail a.active { color: var(--ink); }
+.rail a.active i { background: var(--c); box-shadow: 0 0 0 4px color-mix(in srgb, var(--c) 22%, transparent); }
+.layers { min-width: 0; max-width: 880px; }
+
+/* ------------------------------------------------------------ grupo */
+.group-banner { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: clamp(18px, 3vw, 40px); align-items: end; padding-block: clamp(72px, 10vw, 128px) 34px; scroll-margin-top: 12px; }
+.group-banner:first-child { padding-top: 24px; }
+.gb-num { font-family: var(--display); font-weight: 300; font-variation-settings: "wdth" 75; font-size: clamp(5.4rem, 12vw, 9.5rem); line-height: .78; color: var(--c); letter-spacing: -.02em; }
+.group-banner h2 { font-family: var(--display); font-weight: 600; font-size: clamp(2.3rem, 5vw, 3.6rem); line-height: 1; margin: 0 0 12px; }
+.group-banner p { color: var(--ink-2); max-width: 54ch; margin: 0 0 12px; }
+
+/* ------------------------------------------------------------ camada */
+.layer { padding-block: clamp(48px, 7vw, 80px); border-top: 1px solid var(--line); scroll-margin-top: 12px; }
+.layer-head { display: flex; align-items: center; gap: 12px; font-family: var(--mono); font-size: 12.5px; letter-spacing: .12em; text-transform: uppercase; }
+.l-num { color: var(--c); }
+.l-group { color: var(--muted); }
+.layer-head::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, color-mix(in srgb, var(--c) 40%, transparent), transparent 70%); }
+.layer h3 { font-family: var(--display); font-weight: 600; font-size: clamp(2.3rem, 5.4vw, 3.7rem); line-height: 1; letter-spacing: -.015em; margin: 16px 0 14px; }
+.thesis { font-size: clamp(1.15rem, 2vw, 1.34rem); line-height: 1.4; font-weight: 700; color: var(--ink); max-width: 36ch; margin: 0 0 26px; }
+.prose p { color: var(--ink-2); max-width: 66ch; margin: 0 0 1em; }
+.prose p:last-child { margin-bottom: 0; }
+.prose code, .fig-note code, .access code { color: var(--ink); background: var(--bg-3); padding: 1px 6px; border-radius: 6px; }
+.prose q { quotes: "“" "”"; color: var(--ink); }
+
+.facts { display: flex; flex-wrap: wrap; gap: 8px; margin: 22px 0 0; padding: 0; list-style: none; }
+.facts li { font-family: var(--mono); font-size: 12.5px; padding: 5px 11px; border-radius: 99px; border: 1px solid var(--line-2); color: var(--ink-2); }
+.facts b { color: var(--c); font-weight: 500; }
+
+.fig { margin: 32px 0 0; padding: clamp(18px, 3vw, 28px); border: 1px solid var(--line); border-radius: 24px; background: linear-gradient(180deg, color-mix(in srgb, var(--c) 7%, var(--bg-2)) 0%, var(--bg-2) 60%); min-width: 0; }
+.fig-h { font-family: var(--mono); font-size: 11.5px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); margin: 0 0 18px; }
+.fig-note { font-size: 14.5px; color: var(--muted); margin: 18px 0 0; max-width: 64ch; }
+.scroll-x { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+
+.layer-foot { display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr); gap: 22px; margin-top: 22px; align-items: start; }
+@media (max-width: 760px) { .layer-foot { grid-template-columns: minmax(0, 1fr); } }
+.trace { border-radius: 20px; background: var(--screen); border: 1px solid var(--line); padding: 16px 18px 18px; min-width: 0; }
+.trace-h { display: flex; align-items: center; gap: 8px; font-family: var(--mono); font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); margin: 0 0 10px; }
+.trace-h::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--c); box-shadow: 0 0 10px var(--c); }
+.trace pre { margin: 0; font-family: var(--mono); font-size: 13.2px; line-height: 1.7; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+.trace .k { color: var(--c); }
+.trace .s { color: var(--amber-2); }
+.trace .d { color: var(--muted); }
+.parts { list-style: none; margin: 0; padding: 0; min-width: 0; }
+.parts li { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: 14px; row-gap: 2px; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 14.5px; }
+.parts li:first-child { padding-top: 2px; }
+.parts code { color: var(--ink); }
+.parts span { color: var(--muted); }
+
+/* --- figuras específicas */
+.ladder { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; counter-reset: lad; }
+.ladder li { counter-increment: lad; display: grid; grid-template-columns: 34px minmax(0, 1fr); column-gap: 14px; align-items: center; padding: 12px 14px; border-radius: 16px; background: var(--bg); border: 1px solid var(--line); }
+.ladder li::before { content: counter(lad); grid-row: span 2; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; font-family: var(--mono); font-size: 13px; color: var(--bg); background: var(--c); }
+.ladder li:nth-child(2)::before { background: color-mix(in srgb, var(--c) 60%, var(--bg-3)); }
+.ladder li:nth-child(3)::before { background: color-mix(in srgb, var(--c) 30%, var(--bg-3)); color: var(--ink); }
+.ladder b { font-weight: 700; }
+.ladder span { font-size: 14.5px; color: var(--muted); }
+
+.signals { display: grid; gap: 14px; }
+.sig, .sig-axis { display: grid; grid-template-columns: minmax(0, 15rem) minmax(0, 1fr); gap: 18px; align-items: center; }
+.sig-n b { display: block; font-weight: 700; }
+.sig-n span { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+.sig-bar { position: relative; height: 12px; border-radius: 99px; background: var(--bg-3); }
+.sig-bar i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 99px; background: var(--c); }
+.sig-bar em { position: absolute; top: 50%; transform: translate(10px, -50%); font-style: normal; font-family: var(--mono); font-size: 12.5px; color: var(--ink); white-space: nowrap; }
+.sig-axis { margin-top: 2px; }
+.sig-axis div { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 11px; color: var(--muted); border-top: 1px solid var(--line-2); padding-top: 6px; }
+@media (max-width: 600px) { .sig, .sig-axis { grid-template-columns: minmax(0, 1fr); gap: 8px; } .sig-axis > span { display: none; } .sig-bar { margin-right: 44px; } }
+
+.kin { display: block; width: 100%; min-width: 500px; height: auto; }
+.kin .node rect { fill: var(--bg-3); stroke: var(--violet); stroke-width: 1.5; }
+.kin .node.owner rect { stroke: var(--amber); stroke-width: 2; }
+.kin .node text { fill: var(--ink); font-family: var(--display); font-weight: 600; font-size: 16px; text-anchor: middle; dominant-baseline: central; }
+.kin .edge { stroke: var(--violet); stroke-width: 1.6; fill: none; opacity: .8; }
+.kin .derived { stroke: var(--amber); stroke-width: 1.6; stroke-dasharray: 5 6; fill: none; }
+.kin .elab { fill: var(--muted); font-family: var(--mono); font-size: 12.5px; }
+.kin .fact rect { fill: var(--bg); stroke: var(--line-2); }
+.kin .fact text { fill: var(--ink-2); font-family: var(--body); font-size: 13.5px; text-anchor: middle; dominant-baseline: central; }
+.kin .tick { stroke: var(--line-2); stroke-width: 1.2; }
+.kin .dlab { fill: var(--amber); font-family: var(--display); font-weight: 600; font-size: 17px; text-anchor: middle; }
+.kin .dsub { fill: var(--muted); font-family: var(--mono); font-size: 11.5px; text-anchor: middle; }
+.kin .own { fill: var(--amber); font-family: var(--mono); font-size: 11.5px; text-anchor: middle; }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 22px; margin: 16px 0 0; padding: 0; list-style: none; font-size: 13.5px; color: var(--muted); }
+.legend li { display: inline-flex; align-items: center; gap: 8px; }
+.legend i { display: inline-block; width: 26px; height: 0; border-top: 1.8px solid var(--violet); }
+.legend i.dash { border-top: 1.8px dashed var(--amber); }
+.legend i.box { width: 18px; height: 12px; border: 1px solid var(--line-2); border-radius: 4px; background: var(--bg); }
+
+.routes { display: grid; gap: 16px; }
+.route { display: grid; grid-template-columns: 7.2rem minmax(0, 1fr) 3rem; column-gap: 14px; row-gap: 4px; align-items: center; }
+.r-name { font-family: var(--mono); font-size: 13.5px; color: var(--ink-2); }
+.r-bar { height: 14px; border-radius: 99px; background: var(--bg-3); overflow: hidden; }
+.r-bar i { display: block; height: 100%; border-radius: 99px; background: color-mix(in srgb, var(--c) 35%, var(--bg-3)); }
+.route.on .r-bar i { background: var(--c); }
+.route.on .r-name { color: var(--ink); }
+.r-val { font-family: var(--mono); font-size: 13.5px; text-align: right; font-variant-numeric: tabular-nums; }
+.r-what { grid-column: 2 / -1; font-size: 13.5px; color: var(--muted); }
+@media (max-width: 520px) { .route { grid-template-columns: minmax(0, 1fr) 3rem; } .r-name { grid-column: 1 / -1; } .r-bar { grid-column: 1; } .r-what { grid-column: 1 / -1; } }
+
+.ram-bar { display: flex; gap: 3px; height: 34px; }
+.ram-bar i { display: block; height: 100%; border-radius: 8px; background: var(--f); min-width: 3px; }
+.ram-bar i.free { background: repeating-linear-gradient(135deg, transparent 0 6px, var(--line) 6px 8px); border: 1px dashed var(--line-2); }
+.ram-ticks { position: relative; height: 22px; margin-top: 6px; font-family: var(--mono); font-size: 11px; color: var(--muted); }
+.ram-ticks span { position: absolute; transform: translateX(-50%); }
+.ram-ticks span:first-child { transform: none; }
+.ram-ticks span:last-child { transform: translateX(-100%); }
+.ram-legend { list-style: none; margin: 14px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px 20px; font-size: 14px; color: var(--ink-2); }
+.ram-legend li { display: flex; align-items: center; gap: 9px; }
+.ram-legend i { width: 12px; height: 12px; border-radius: 4px; flex: none; background: var(--f); }
+.ram-legend i.free { background: transparent; border: 1px dashed var(--muted); }
+.ram-legend b { margin-left: auto; font-family: var(--mono); font-weight: 400; font-size: 12.5px; color: var(--ink); font-variant-numeric: tabular-nums; }
+
+.redact { display: grid; gap: 10px; }
+.rd-row { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); gap: 16px; align-items: baseline; padding: 14px 16px; border-radius: 16px; background: var(--bg); border: 1px solid var(--line); }
+.rd-row.out { border-color: color-mix(in srgb, var(--c) 35%, transparent); }
+.rd-k { font-family: var(--mono); font-size: 11.5px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+.rd-row p { margin: 0; font-size: 1.02rem; color: var(--ink); }
+.rd-row mark { background: color-mix(in srgb, var(--c) 22%, transparent); color: var(--ink); font-family: var(--mono); font-size: .86em; padding: 1px 6px; border-radius: 6px; }
+.rd-row .pii { text-decoration: underline wavy color-mix(in srgb, var(--rose) 70%, transparent); text-underline-offset: 4px; }
+@media (max-width: 520px) { .rd-row { grid-template-columns: minmax(0, 1fr); gap: 4px; } }
+
+.emo { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: clamp(18px, 3vw, 32px); align-items: center; }
+.emo-screen { position: relative; aspect-ratio: 1.35; border-radius: 28% / 36%; overflow: hidden; background: radial-gradient(120% 90% at 50% 30%, #1d1712 0%, var(--screen) 70%); box-shadow: 0 0 0 8px var(--shell-2), 0 0 0 9px rgba(255, 255, 255, .25), 0 30px 60px -30px rgba(0, 0, 0, .8), inset 0 10px 30px rgba(0, 0, 0, .6); margin: 9px; }
+.emo-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.emo-chips button { font: 500 13px var(--mono); color: var(--ink-2); background: var(--bg); border: 1px solid var(--line-2); border-radius: 99px; padding: 7px 12px; cursor: pointer; transition: background .2s, color .2s, border-color .2s; }
+.emo-chips button:hover { color: var(--ink); border-color: color-mix(in srgb, var(--c) 60%, transparent); }
+.emo-chips button[aria-pressed="true"] { background: var(--c); color: var(--amber-ink); border-color: transparent; }
+@media (max-width: 640px) { .emo { grid-template-columns: minmax(0, 1fr); } .emo-screen { max-width: 340px; width: calc(100% - 18px); justify-self: center; } }
+
+.gate { display: flex; gap: 6px; }
+.gs { flex: 1; min-width: 0; padding: 14px 14px 13px; border-radius: 14px; background: color-mix(in srgb, var(--s) 14%, var(--bg)); border: 1px solid color-mix(in srgb, var(--s) 40%, transparent); }
+.gs b { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 15px; }
+.gs b::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--s); flex: none; }
+.gs span { display: block; font-family: var(--mono); font-size: 12px; color: var(--muted); margin-top: 4px; }
+.gs.listen { --s: var(--teal); flex: 1; }
+.gs.think { --s: var(--violet); flex: 1.35; }
+.gs.speak { --s: var(--amber); flex: 1.1; }
+.gate-scale { display: flex; gap: 6px; margin-top: 8px; font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+.gate-scale span { flex: 1; min-width: 0; }
+.gate-scale span:nth-child(2) { flex: 1.35; border-top: 1.5px solid var(--violet); padding-top: 6px; color: var(--ink-2); }
+.gate-scale span:nth-child(3) { flex: 1.1; }
+@media (max-width: 600px) { .gate { flex-direction: column; } .gate-scale { display: none; } .gs.think span::after { content: " · prazo 1,6 s"; color: var(--violet); } }
+
+.motion { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.motion li { display: grid; grid-template-columns: 7.4rem minmax(0, 1fr); gap: 14px; align-items: center; padding: 10px 14px; border-radius: 12px; background: color-mix(in srgb, var(--c) calc(var(--k) * 1%), var(--bg)); border: 1px solid var(--line); }
+.motion li:first-child { border-style: dashed; border-color: color-mix(in srgb, var(--c) 45%, transparent); }
+.m-n { font-weight: 700; font-size: 14.5px; }
+.motion code { font-size: 12.5px; color: var(--ink-2); overflow-wrap: anywhere; }
+@media (max-width: 520px) { .motion li { grid-template-columns: minmax(0, 1fr); gap: 2px; } }
+
+.lane-k { font-family: var(--mono); font-size: 11.5px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); margin: 0 0 30px; }
+.lane-track { display: flex; gap: 5px; height: 48px; }
+.seg { display: flex; align-items: center; padding: 0 12px; border-radius: 12px; font-size: 13.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.seg.bg { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--c) 22%, var(--bg)) 0 7px, color-mix(in srgb, var(--c) 14%, var(--bg)) 7px 14px); color: var(--ink-2); border: 1px solid color-mix(in srgb, var(--c) 35%, transparent); }
+.seg.fg { background: var(--amber); color: var(--amber-ink); }
+.cut { position: relative; flex: 0 0 2px; }
+.cut::before { content: ""; position: absolute; left: 0; top: -12px; bottom: -6px; border-left: 2px solid var(--ink); }
+.cut::after { content: "pergunta chega"; position: absolute; left: -4px; top: -32px; font-family: var(--mono); font-size: 11.5px; color: var(--ink); white-space: nowrap; }
+.prio { list-style: none; margin: 22px 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.prio li { padding: 10px 12px; border-radius: 12px; background: var(--bg); border: 1px solid var(--line); font-size: 13.5px; color: var(--muted); }
+.prio b { display: block; font-family: var(--mono); font-weight: 500; font-size: 12px; color: var(--ink); letter-spacing: .04em; }
+@media (max-width: 560px) { .prio { grid-template-columns: minmax(0, 1fr); } .seg { font-size: 12px; padding: 0 8px; } }
+
+.cycle { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.cycle li { display: inline-flex; align-items: center; gap: 9px; padding: 8px 14px 8px 8px; border-radius: 99px; background: var(--bg); border: 1px solid var(--line-2); font-weight: 700; font-size: 14.5px; }
+.cycle li span { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--c); color: var(--bg); font-family: var(--mono); font-size: 12px; }
+.cycle li:not(:last-child)::after { content: "→"; margin-left: 6px; color: var(--muted); font-weight: 400; }
+.corridor { margin-top: 30px; }
+.cor-head { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 11.5px; color: var(--muted); margin-bottom: 34px; text-transform: uppercase; letter-spacing: .12em; }
+.cor-track { position: relative; height: 10px; border-radius: 99px; background: var(--bg-3); }
+.cor-zone { position: absolute; top: -6px; bottom: -6px; border-radius: 8px; background: color-mix(in srgb, var(--c) 22%, transparent); border: 1px solid color-mix(in srgb, var(--c) 50%, transparent); }
+.cor-anchor, .cor-now { position: absolute; top: 50%; width: 0; }
+.cor-anchor::before { content: ""; position: absolute; left: -1px; top: -16px; height: 32px; border-left: 2px solid var(--amber); }
+.cor-anchor em { position: absolute; left: 0; bottom: 20px; transform: translateX(-50%); font-style: normal; font-family: var(--mono); font-size: 11.5px; color: var(--amber); white-space: nowrap; }
+.cor-now::before { content: ""; position: absolute; left: -8px; top: -8px; width: 16px; height: 16px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 4px var(--bg-2); }
+.cor-now em { position: absolute; left: 0; top: 18px; transform: translateX(-50%); font-style: normal; font-family: var(--mono); font-size: 11.5px; color: var(--ink); white-space: nowrap; }
+.cor-scale { display: flex; justify-content: space-between; margin-top: 40px; font-family: var(--mono); font-size: 11px; color: var(--muted); }
+
+.flow { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.flow li { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 12px; background: var(--bg); border: 1px solid var(--line-2); font-size: 14px; font-weight: 700; }
+.flow li.you { background: var(--amber); color: var(--amber-ink); border-color: transparent; }
+.flow li:not(:last-child)::after { content: "→"; margin-left: 4px; margin-right: -4px; color: var(--muted); font-weight: 400; }
+.flow li.you::after { color: var(--amber-ink); }
+.outcomes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 16px; }
+.oc { padding: 14px 16px; border-radius: 16px; background: var(--bg); border: 1px solid var(--line); }
+.oc b { display: flex; align-items: center; gap: 8px; font-size: 15px; }
+.oc b::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--o); }
+.oc span { display: block; font-size: 14px; color: var(--muted); margin-top: 4px; }
+.oc.ok { --o: var(--sage); }
+.oc.bad { --o: var(--rose); }
+@media (max-width: 560px) { .outcomes { grid-template-columns: minmax(0, 1fr); } }
+
+.term { margin: 0; padding: 16px 18px; border-radius: 16px; background: #000; border: 1px solid var(--line); font-family: var(--mono); font-size: 12.8px; line-height: 1.75; color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.term .u { color: var(--sage); }
+.access { width: 100%; border-collapse: collapse; margin-top: 18px; font-size: 14.5px; }
+.access th { text-align: left; font-family: var(--mono); font-weight: 400; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); padding: 0 12px 8px 0; border-bottom: 1px solid var(--line-2); }
+.access td { padding: 11px 12px 11px 0; border-bottom: 1px solid var(--line); vertical-align: top; color: var(--ink-2); }
+.access td:first-child { color: var(--ink); font-weight: 700; width: 38%; }
+
+.toolgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.toolgrid > div { padding: 14px 16px; border-radius: 16px; background: var(--bg); border: 1px solid var(--line); min-width: 0; }
+.toolgrid h4 { margin: 0 0 8px; font-family: var(--display); font-weight: 600; font-size: 1.05rem; }
+.toolgrid p { margin: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.toolgrid code { font-size: 12px; color: var(--ink-2); background: var(--bg-3); border-radius: 6px; padding: 2px 7px; }
+.levels { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
+.levels div { padding: 12px 14px; border-radius: 14px; border: 1px solid color-mix(in srgb, var(--c) calc(var(--k) * 1%), transparent); background: color-mix(in srgb, var(--c) calc(var(--k) * .3%), var(--bg)); }
+.levels b { display: block; font-family: var(--mono); font-weight: 500; font-size: 13px; color: var(--c); }
+.levels span { font-size: 13.5px; color: var(--muted); }
+.taint { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 20px; font-size: 14px; }
+.taint span { padding: 7px 12px; border-radius: 99px; background: var(--bg); border: 1px solid var(--line-2); }
+.taint span.no { border-color: color-mix(in srgb, var(--rose) 60%, transparent); color: var(--rose); }
+.taint em { font-style: normal; color: var(--muted); }
+@media (max-width: 560px) { .toolgrid, .levels { grid-template-columns: minmax(0, 1fr); } }
+
+.views { display: flex; flex-wrap: wrap; gap: 6px; }
+.views code { font-size: 12.5px; color: var(--ink-2); padding: 5px 10px; border-radius: 99px; background: var(--bg); border: 1px solid var(--line-2); }
+
+/* ------------------------------------------------------------ princípios, rodar, fases */
+.band { padding-block: clamp(72px, 10vw, 130px); border-top: 1px solid var(--line); scroll-margin-top: 12px; }
+.band-head { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px 56px; align-items: end; margin-bottom: clamp(28px, 4vw, 48px); }
+.band-head p { color: var(--ink-2); margin: 0; max-width: 52ch; }
+@media (max-width: 860px) { .band-head { grid-template-columns: minmax(0, 1fr); } }
+
+.principles { list-style: none; margin: 0; padding: 0; }
+.principles li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 10px 56px; padding: 22px 0; border-top: 1px solid var(--line); }
+.principles li:last-child { border-bottom: 1px solid var(--line); }
+.principles h3 { margin: 0; font-family: var(--display); font-weight: 500; font-size: clamp(1.45rem, 2.6vw, 1.95rem); line-height: 1.15; }
+.principles p { margin: 0; color: var(--ink-2); max-width: 54ch; }
+@media (max-width: 760px) { .principles li { grid-template-columns: minmax(0, 1fr); } }
+
+.run { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; list-style: none; margin: 0; padding: 0; counter-reset: run; }
+.run li { counter-increment: run; display: grid; grid-template-rows: auto auto 1fr; gap: 10px; padding: 20px; border-radius: 22px; background: var(--bg-2); border: 1px solid var(--line); min-width: 0; }
+.run li::before { content: "passo " counter(run); font-family: var(--mono); font-size: 11.5px; letter-spacing: .14em; text-transform: uppercase; color: var(--amber); }
+.cmd { display: flex; align-items: center; gap: 8px; padding: 10px 10px 10px 14px; border-radius: 14px; background: #000; border: 1px solid var(--line); min-width: 0; }
+.cmd code { flex: 1; min-width: 0; font-size: 13.5px; color: var(--ink); overflow-wrap: anywhere; }
+.copy { flex: none; font: 500 12px var(--mono); color: var(--ink-2); background: var(--bg-3); border: 1px solid var(--line-2); border-radius: 9px; padding: 6px 9px; cursor: pointer; }
+.copy:hover { color: var(--ink); }
+.run p { margin: 0; color: var(--muted); font-size: 14.5px; }
+.run-note { margin: 22px 0 0; color: var(--ink-2); max-width: 70ch; }
+.run-note code { color: var(--ink); background: var(--bg-3); padding: 1px 6px; border-radius: 6px; }
+@media (max-width: 1100px) { .run { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .run { grid-template-columns: minmax(0, 1fr); } }
+
+.phases { list-style: none; margin: 0; padding: 0; position: relative; }
+.phases li { position: relative; display: grid; grid-template-columns: 4.2rem minmax(0, 1fr) auto; gap: 6px 20px; align-items: baseline; padding: 18px 0 18px 30px; border-top: 1px solid var(--line); }
+.phases li:last-child { border-bottom: 1px solid var(--line); }
+.phases li::before { content: ""; position: absolute; left: 0; top: 25px; width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--muted); }
+.phases li.done::before { background: var(--sage); border-color: var(--sage); }
+.phases li.now::before { background: var(--amber); border-color: var(--amber); box-shadow: 0 0 0 5px rgba(245, 196, 81, .2); animation: pulse 1.8s ease-in-out infinite; }
+.ph-n { font-family: var(--display); font-weight: 500; font-size: 1.45rem; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.ph-t { min-width: 0; }
+.ph-t b { display: block; font-family: var(--display); font-weight: 600; font-size: 1.2rem; line-height: 1.25; }
+.ph-t span { color: var(--muted); font-size: 14.5px; }
+.ph-s { font-family: var(--mono); font-size: 11.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
+.phases li.done .ph-s { color: var(--sage); }
+.phases li.now .ph-s { color: var(--amber); }
+@media (max-width: 560px) { .phases li { grid-template-columns: 3rem minmax(0, 1fr); } .ph-s { grid-column: 2; } }
+@media (prefers-reduced-motion: reduce) { .phases li.now::before { animation: none; } }
+
+.gh-cta { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr); gap: clamp(24px, 4vw, 56px); align-items: center; margin-bottom: clamp(72px, 10vw, 120px); padding: clamp(26px, 5vw, 56px); border-radius: 32px; border: 1px solid color-mix(in srgb, var(--amber) 30%, transparent); background: radial-gradient(70% 120% at 100% 0%, rgba(245, 196, 81, .16), rgba(245, 196, 81, 0) 60%), var(--bg-2); }
+.gh-cta h2 { font-family: var(--display); font-weight: 600; font-size: clamp(2.1rem, 4.4vw, 3.2rem); line-height: 1.02; letter-spacing: -.015em; margin: 12px 0 14px; }
+.gh-cta p { color: var(--ink-2); margin: 0; max-width: 48ch; }
+.gh-side { display: grid; gap: 12px; min-width: 0; }
+.gh-repo { display: flex; align-items: center; gap: 14px; padding: 16px 18px; border-radius: 18px; background: var(--bg); border: 1px solid var(--line-2); text-decoration: none; transition: border-color .25s, transform .25s var(--ease); }
+.gh-repo:hover { border-color: var(--amber); transform: translateY(-2px); }
+.gh-repo svg { width: 34px; height: 34px; flex: none; fill: var(--ink); }
+.gh-repo-t { min-width: 0; }
+.gh-repo b { display: block; font-family: var(--mono); font-weight: 500; font-size: 14.5px; overflow-wrap: anywhere; }
+.gh-repo small { display: block; font-size: 13.5px; color: var(--muted); }
+.gh-repo i { margin-left: auto; font-style: normal; font-size: 20px; color: var(--amber); }
+@media (max-width: 860px) { .gh-cta { grid-template-columns: minmax(0, 1fr); } }
+.foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px; padding-block: 36px 48px; border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; }
+.foot .brand { color: var(--ink); font-size: 20px; }
+.foot p { margin: 0; font-family: var(--mono); font-size: 12px; }
+</style>
+</head>
+<body>
+<header class="top wrap">
+  <a class="brand" href="#top" aria-label="Bip, início">
+    <svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="20" fill="#2a2119"/><path d="M32 12v6" stroke="#d8cdbf" stroke-width="3" stroke-linecap="round"/><circle cx="32" cy="10" r="3.4" fill="#f5c451"/><rect x="10" y="20" width="44" height="32" rx="13" fill="#f2ebe1"/><rect x="15.5" y="25" width="33" height="22" rx="9" fill="#120f0d"/><rect x="23" y="30" width="5" height="9" rx="2.5" fill="#f5c451"/><rect x="36" y="30" width="5" height="9" rx="2.5" fill="#f5c451"/><path d="M28.5 42.5q3.5 2.6 7 0" stroke="#f5c451" stroke-width="1.8" fill="none" stroke-linecap="round"/></svg>
+    bip
+  </a>
+  <nav aria-label="Seções">
+    <a href="#camadas">Camadas</a>
+    <a href="#principios" class="opt">Princípios</a>
+    <a href="#rodar" class="opt">Rodar</a>
+    <a href="#fases" class="opt">Fases</a>
+    <a class="gh-link" href="https://github.com/LeonardoPalis/bip-ai" target="_blank" rel="noopener" aria-label="Código no GitHub"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg><span class="gh-label">GitHub</span></a>
+  </nav>
+</header>
+
+<main id="top">
+  <section class="hero wrap" aria-labelledby="hero-title">
+    <div class="hero-copy">
+      <p class="eyebrow">robô de estimação · cérebro local · licença MIT</p>
+      <h1 class="wordmark" id="hero-title">Bip<span>.</span></h1>
+      <p class="lead">Um mini robô fofo que conversa, lembra da família e sente diferente com cada pessoa da casa.</p>
+      <p class="sub">O cérebro roda inteiro num Mac M1 de 16 GB e a nuvem só entra quando muda a resposta. Esta página abre o Bip camada por camada, do jeito que ele escuta até o código que ele reescreve com a aprovação do dono.</p>
+      <div class="cta">
+        <a class="btn primary" href="https://github.com/LeonardoPalis/bip-ai" target="_blank" rel="noopener"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>Código no GitHub</a>
+        <a class="btn" href="#camadas">Ver as camadas</a>
+      </div>
+    </div>
+    <figure class="bot-fig" style="margin:0">
+      <div class="bot">
+        <span class="antenna" aria-hidden="true"><i></i></span>
+        <span class="ear l" aria-hidden="true"></span>
+        <span class="ear r" aria-hidden="true"></span>
+        <div class="head">
+          <button class="screen-btn" id="hero-screen" type="button" aria-label="Trocar a emoção do Bip">
+            <canvas id="face-hero" aria-hidden="true"></canvas>
+            <span class="screen-tag" id="hero-tag">[feliz]</span>
+          </button>
+        </div>
+        <span class="floor" aria-hidden="true"></span>
+      </div>
+      <figcaption class="bot-cap">toque no rosto para trocar a emoção · é o mesmo desenho do app</figcaption>
+    </figure>
+  </section>
+
+  <div class="wrap">
+    <dl class="spec">
+      <div><dt>cérebro</dt><dd>qwen3.5:9b · 6,6 GB</dd></div>
+      <div><dt>memória</dt><dd>SQLite + sqlite-vec</dd></div>
+      <div><dt>voz</dt><dd>Realtime ou 100% local</dd></div>
+      <div><dt>rosto</dt><dd>13 emoções</dd></div>
+      <div><dt>corpo</dt><dd>16 servos · ESP32</dd></div>
+      <div><dt>testes</dt><dd>307 automatizados</dd></div>
+    </dl>
+  </div>
+
+  <section class="stack-sec wrap" id="camadas" aria-labelledby="camadas-title">
+    <div class="stack-intro">
+      <p class="eyebrow">camada a camada</p>
+      <h2 class="sec-h2" id="camadas-title">Uma pergunta atravessa o Bip inteiro</h2>
+      <div class="exchange" aria-label="Exemplo de conversa">
+        <div class="msg user"><span class="who">Leo</span>o que meu pai gosta de fazer?</div>
+        <div class="msg bip"><span class="who">Bip</span><span class="tag">[carinhoso]</span> Pescar! Ele adora.</div>
+      </div>
+      <p>Para responder isso, o Bip precisa saber quem perguntou, quem é <q>meu pai</q>, se vale chamar a nuvem, o que sente pelo Leo e como mexer o corpo enquanto fala. Cada camada faz uma parte, e em cada uma você vê o que aconteceu com essa pergunta.</p>
+      <p class="key">As três primeiras cores são as do próprio rosto do Bip.</p>
+      <div class="swatches">
+        <span class="state" style="--c:var(--teal)"><i></i>ouvindo</span>
+        <span class="state" style="--c:var(--violet)"><i></i>pensando</span>
+        <span class="state" style="--c:var(--amber)"><i></i>falando</span>
+      </div>
+    </div>
+
+    <ol class="stack" aria-label="Grupos de camadas">
+      <li class="plate-row" style="--c:var(--teal)">
+        <a class="plate-link" href="#g-ouvir">
+          <svg class="plate" data-n="2" viewBox="0 0 240 150" aria-hidden="true"></svg>
+          <span class="plate-label"><span class="pl-top"><span class="pl-num">I</span><span class="pl-name">Ouvir</span></span><span class="pl-layers">sentidos · sentimento</span><span class="pl-desc">Quem está falando e como essa pessoa está.</span></span>
+        </a>
+      </li>
+      <li class="plate-row" style="--c:var(--violet)">
+        <a class="plate-link" href="#g-pensar">
+          <svg class="plate" data-n="4" viewBox="0 0 240 150" aria-hidden="true"></svg>
+          <span class="plate-label"><span class="pl-top"><span class="pl-num">II</span><span class="pl-name">Pensar</span></span><span class="pl-layers">memória · roteador · cérebro · guardrails</span><span class="pl-desc">O que ele sabe, onde pensar e o que pode sair de casa.</span></span>
+        </a>
+      </li>
+      <li class="plate-row" style="--c:var(--amber)">
+        <a class="plate-link" href="#g-responder">
+          <svg class="plate" data-n="3" viewBox="0 0 240 150" aria-hidden="true"></svg>
+          <span class="plate-label"><span class="pl-top"><span class="pl-num">III</span><span class="pl-name">Responder</span></span><span class="pl-layers">emoções · voz · corpo</span><span class="pl-desc">O que ele sente, como fala e como se mexe.</span></span>
+        </a>
+      </li>
+      <li class="plate-row" style="--c:var(--rose)">
+        <a class="plate-link" href="#g-bastidores">
+          <svg class="plate" data-n="3" viewBox="0 0 240 150" aria-hidden="true"></svg>
+          <span class="plate-label"><span class="pl-top"><span class="pl-num">IV</span><span class="pl-name">Bastidores</span></span><span class="pl-layers">event loop · auto-evolução · código vivo</span><span class="pl-desc">O que roda o tempo todo, longe da conversa.</span></span>
+        </a>
+      </li>
+      <li class="plate-row" style="--c:var(--sage)">
+        <a class="plate-link" href="#g-casa">
+          <svg class="plate" data-n="3" viewBox="0 0 240 150" aria-hidden="true"></svg>
+          <span class="plate-label"><span class="pl-top"><span class="pl-num">V</span><span class="pl-name">Casa</span></span><span class="pl-layers">aparelhos · ferramentas · painel</span><span class="pl-desc">Como o Bip mora na casa e age no mundo.</span></span>
+        </a>
+      </li>
+    </ol>
+  </section>
+
+  <div class="wrap page">
+    <nav class="rail" aria-label="Camadas">
+      <ol>
+        <li class="rail-g">Ouvir</li>
+        <li style="--c:var(--teal)"><a href="#sentidos"><i></i><span>01</span>Sentidos</a></li>
+        <li style="--c:var(--teal)"><a href="#sentimento"><i></i><span>02</span>Sentimento</a></li>
+        <li class="rail-g">Pensar</li>
+        <li style="--c:var(--violet)"><a href="#memoria"><i></i><span>03</span>Memória</a></li>
+        <li style="--c:var(--violet)"><a href="#roteador"><i></i><span>04</span>Roteador</a></li>
+        <li style="--c:var(--violet)"><a href="#cerebro"><i></i><span>05</span>Cérebro</a></li>
+        <li style="--c:var(--violet)"><a href="#guardrails"><i></i><span>06</span>Guardrails</a></li>
+        <li class="rail-g">Responder</li>
+        <li style="--c:var(--amber)"><a href="#emocoes"><i></i><span>07</span>Emoções</a></li>
+        <li style="--c:var(--amber)"><a href="#voz"><i></i><span>08</span>Voz</a></li>
+        <li style="--c:var(--amber)"><a href="#corpo"><i></i><span>09</span>Corpo</a></li>
+        <li class="rail-g">Bastidores</li>
+        <li style="--c:var(--rose)"><a href="#event-loop"><i></i><span>10</span>Event loop</a></li>
+        <li style="--c:var(--rose)"><a href="#evolucao"><i></i><span>11</span>Auto-evolução</a></li>
+        <li style="--c:var(--rose)"><a href="#codigo"><i></i><span>12</span>Código vivo</a></li>
+        <li class="rail-g">Casa</li>
+        <li style="--c:var(--sage)"><a href="#casa"><i></i><span>13</span>Bip em casa</a></li>
+        <li style="--c:var(--sage)"><a href="#ferramentas"><i></i><span>14</span>Ferramentas</a></li>
+        <li style="--c:var(--sage)"><a href="#painel"><i></i><span>15</span>Painel</a></li>
+      </ol>
+    </nav>
+
+    <div class="layers">
+
+      <!-- ============================================================ I · OUVIR -->
+      <div class="group-banner" id="g-ouvir" style="--c:var(--teal)">
+        <span class="gb-num" aria-hidden="true">I</span>
+        <div>
+          <h2>Ouvir</h2>
+          <p>Antes de qualquer resposta, o Bip descobre quem falou e como essa pessoa está.</p>
+          <span class="state"><i></i>rosto verde · ouvindo</span>
+        </div>
+      </div>
+
+      <section class="layer" id="sentidos" style="--c:var(--teal)" aria-labelledby="t-sentidos">
+        <div class="layer-head"><span class="l-num">01</span><span class="l-group">Ouvir</span></div>
+        <h3 id="t-sentidos">Sentidos</h3>
+        <p class="thesis">Antes de pensar, o Bip descobre quem está falando.</p>
+        <div class="prose">
+          <p><q>Minha mãe</q> só faz sentido quando se sabe quem disse, então identificar quem fala vem antes de tudo. A câmera acha rostos com YuNet e os reconhece com SFace, comparando vetores com os rostos guardados. A voz vira uma impressão própria com WeSpeaker CAM++, que roda na CPU sem PyTorch.</p>
+          <p>Uma thread também descreve a cena com o modelo multimodal sempre que algo muda: quem chegou, um gato, a luz. O Bip enxerga o tempo todo e nunca diz que vai consultar a câmera.</p>
+          <p>Os sentidos desconfiam. Se o Leo imita outra voz com a própria cara na câmera, o Bip percebe a incongruência, não cadastra ninguém novo e reage como gente: <q>hahaha, para, Léo</q>.</p>
+        </div>
+        <ul class="facts">
+          <li>rosto <b>128 dimensões</b></li>
+          <li>reconhece com <b>cosseno ≥ 0,363</b></li>
+          <li>voz <b>512 dimensões · ~30 ms</b></li>
+          <li>percepção <b>~15 ms por quadro</b></li>
+        </ul>
+        <figure class="fig">
+          <figcaption class="fig-h">Quem fala, em ordem de prioridade</figcaption>
+          <ol class="ladder">
+            <li><b>Voz reconhecida</b><span>vale por 2 minutos e vence a câmera: resolve duas pessoas na sala com só uma falando</span></li>
+            <li><b>Rosto na câmera</b><span>a única pessoa reconhecida na frente do robô</span></li>
+            <li><b>O dono</b><span>quando nada mais identifica quem fala</span></li>
+          </ol>
+          <p class="fig-note">Voz desconhecida e ninguém conhecido na câmera: a fala não é atribuída a ninguém e o Bip pergunta o nome.</p>
+        </figure>
+        <div class="layer-foot">
+          <div class="trace">
+            <p class="trace-h">na pergunta do Leo</p>
+<pre><span class="k">quem fala</span>  Leo <span class="d">(voz reconhecida, câmera confirma)</span>
+<span class="k">na frente</span>  Leo</pre>
+          </div>
+          <ul class="parts">
+            <li><code>sim/perception.py</code><span>YuNet + SFace</span></li>
+            <li><code>sim/voiceid.py</code><span>impressão de voz</span></li>
+            <li><code>sim/vision_stream.py</code><span>visão contínua</span></li>
+            <li><code>core/senses.py</code><span>incongruências</span></li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="layer" id="sentimento" style="--c:var(--teal)" aria-labelledby="t-sentimento">
+        <div class="layer-head"><span class="l-num">02</span><span class="l-group">Ouvir</span></div>
+        <h3 id="t-sentimento">Sentimento</h3>
+        <p class="thesis">Como a pessoa está, medido em três sinais baratos.</p>
+        <div class="prose">
+          <p>Nenhum modelo treinado. Do áudio sai a prosódia: volume, tom entre 70 e 420 Hz, velocidade, pausas, respiração ofegante. Do texto, um léxico em português que também conta CAIXA ALTA, <q>!!!</q> e alongamentos. Da imagem, a agitação entre quadros e o quanto o rosto se aproxima.</p>
+          <p>Volume e tom só contam como desvio do normal de cada pessoa. Num MacBook qualquer fala chega perto de −10 dBFS, e sem essa linha de base o robô via grito onde não havia. O resultado entra no prompt como orientação, por exemplo <q>A pessoa está alterada. Não levante a voz, não brinque.</q> Nada disso sai de casa.</p>
+        </div>
+        <figure class="fig">
+          <figcaption class="fig-h">Meia-vida de cada sinal</figcaption>
+          <div class="signals">
+            <div class="sig"><div class="sig-n"><b>Voz</b><span>volume · tom · ritmo · pausas</span></div><div class="sig-bar"><i style="width:46.67%"></i><em style="left:46.67%">14 s</em></div></div>
+            <div class="sig"><div class="sig-n"><b>Imagem</b><span>agitação · proximidade · expressão</span></div><div class="sig-bar"><i style="width:50%"></i><em style="left:50%">15 s</em></div></div>
+            <div class="sig"><div class="sig-n"><b>Texto</b><span>léxico pt-BR · CAIXA ALTA · !!!</span></div><div class="sig-bar" style="margin-right:44px"><i style="width:100%"></i><em style="left:100%">30 s</em></div></div>
+            <div class="sig-axis"><span></span><div style="margin-right:44px"><span>0 s</span><span>15 s</span><span>30 s</span></div></div>
+          </div>
+          <p class="fig-note">A voz pesa mais para a intensidade e o texto para a polaridade. Uma fala nova corta pela metade o peso das anteriores da mesma pessoa.</p>
+        </figure>
+        <div class="layer-foot">
+          <div class="trace">
+            <p class="trace-h">na pergunta do Leo</p>
+<pre><span class="k">sentimento</span>  calmo <span class="d">· dentro do normal do Leo</span></pre>
+          </div>
+          <ul class="parts">
+            <li><code>affect/prosody.py</code><span>prosódia em milissegundos</span></li>
+            <li><code>affect/text.py</code><span>léxico pt-BR</span></li>
+            <li><code>affect/vision.py</code><span>agitação e proximidade</span></li>
+            <li><code>affect/fusion.py</code><span>fusão com decaimento</span></li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- ============================================================ II · PENSAR -->
+      <div class="group-banner" id="g-pensar" style="--c:var(--violet)">
+        <span class="gb-num" aria-hidden="true">II</span>
+        <div>
+          <h2>Pensar</h2>
+          <p>Memória, decisão de rota, o modelo e o que pode sair de casa.</p>
+          <span class="state"><i></i>rosto violeta · pensando</span>
+        </div>
+      </div>
+
+      <section class="layer" id="memoria" style="--c:var(--violet)" aria-labelledby="t-memoria">
+        <div class="layer-head"><span class="l-num">03</span><span class="l-group">Pensar</span></div>
+        <h3 id="t-memoria">Memória</h3>
+        <p class="thesis">Um grafo da família onde cada pessoa existe uma vez só.</p>
+        <div class="prose">
+          <p>A memória é um único arquivo SQLite com três camadas: um grafo de pessoas e relações, fatos e histórias pendurados em cada pessoa, e índices vetorial (sqlite-vec) e lexical (FTS5) para encontrar tudo. <q>Mãe da Larissa</q> e <q>sogra do Leo</q> são dois caminhos até o mesmo nó. Mudou um dado da Ana, mudou para todo mundo.</p>
+          <p>Sogra, cunhado, avó e primo nunca são gravados. São calculados a partir de poucas arestas canônicas e do gênero, do ponto de vista de quem pergunta. Quem aparece sem nome (<q>minha sogra faz pão de queijo</q>) vira um marcador provisório, que se funde na pessoa real assim que o grafo permite.</p>
+          <p>A busca junta vetor, texto e os fatos das pessoas citadas por Reciprocal Rank Fusion e reordena por similaridade, recência (meia-vida de 45 dias) e importância. A cada tantas falas, ou à noite, o Bip <q>dorme</q>: o modelo local relê as conversas com o nome de quem falou e extrai pessoas, relações, fatos e histórias.</p>
+        </div>
+        <figure class="fig">
+          <figcaption class="fig-h">O que fica gravado e o que é calculado</figcaption>
+          <div class="scroll-x">
+            <svg class="kin" viewBox="0 0 600 290" role="img" aria-label="Grafo: Antônio é pai de Leo; Leo é noivo de Larissa; Ana é mãe de Larissa. Ana como sogra de Leo é calculada, não gravada.">
+              <line class="tick" x1="110" y1="38" x2="110" y2="55"/>
+              <line class="tick" x1="490" y1="38" x2="490" y2="55"/>
+              <g class="fact"><rect x="52" y="12" width="116" height="28" rx="9"/><text x="110" y="26">adora pescar</text></g>
+              <g class="fact"><rect x="420" y="12" width="140" height="28" rx="9"/><text x="490" y="26">faz pão de queijo</text></g>
+              <line class="edge" x1="128" y1="97" x2="186" y2="215"/>
+              <line class="edge" x1="472" y1="97" x2="434" y2="215"/>
+              <line class="edge" x1="260" y1="236" x2="360" y2="236"/>
+              <path class="derived" d="M222 215 C 250 128, 330 88, 428 80"/>
+              <text class="elab" x="148" y="160" text-anchor="end">pai_mae_de</text>
+              <text class="elab" x="462" y="160">pai_mae_de</text>
+              <text class="elab" x="310" y="226" text-anchor="middle">parceiro_de</text>
+              <text class="elab" x="310" y="256" text-anchor="middle">noivado</text>
+              <text class="dlab" x="318" y="146">sogra</text>
+              <text class="dsub" x="318" y="164">calculado, nunca gravado</text>
+              <g class="node"><rect x="50" y="55" width="120" height="42" rx="21"/><text x="110" y="76">Antônio</text></g>
+              <g class="node"><rect x="430" y="55" width="120" height="42" rx="21"/><text x="490" y="76">Ana</text></g>
+              <g class="node owner"><rect x="140" y="215" width="120" height="42" rx="21"/><text x="200" y="236">Leo</text></g>
+              <g class="node"><rect x="360" y="215" width="120" height="42" rx="21"/><text x="420" y="236">Larissa</text></g>
+              <text class="own" x="200" y="278">dono</text>
+            </svg>
+          </div>
+          <ul class="legend">
+            <li><i></i>aresta gravada</li>
+            <li><i class="dash"></i>rótulo calculado na hora</li>
+            <li><i class="box"></i>fato pendurado na pessoa</li>
+          </ul>
+        </figure>
+        <div class="layer-foot">
+          <div class="trace">
+            <p class="trace-h">na pergunta do Leo</p>
+<pre><span class="k">"meu pai"</span>  → Antônio <span class="d">(pai_mae_de → Leo)</span>
+<span class="s">0.72</span>  [people] Antônio (pai): Antônio adora pescar.</pre>
+          </div>
+          <ul class="parts">
+            <li><code>memory/graph.py</code><span>parentesco derivado</span></li>
+            <li><code>memory/knowledge.py</code><span>resolução e fusão</span></li>
+            <li><code>memory/retrieval.py</code><span>busca híbrida + RRF</span></li>
+            <li><code>memory/consolidation.py</code><span>o “sono”</span></li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="layer" id="roteador" style="--c:var(--violet)" aria-labelledby="t-roteador">
+        <div class="layer-head"><span class="l-num">04</span><span class="l-group">Pensar</span></div>
+        <h3 id="t-roteador">Roteador local/nuvem</h3>
+        <p class="thesis">Gastar nuvem só quando ela muda a resposta.</p>
+        <div class="prose">
+          <p>Três rotas. <code>local</code> para conversa, afeto e memória pessoal. <code>local_think</code> para contas, lógica e planejamento curto. <code>cloud</code> para conhecimento amplo ou atual, código e temas técnicos. O classificador é uma regressão logística sobre o embedding da fala, que já existe por causa da memória, somado a 13 traços baratos: tamanho, dígitos, palavras de atualidade, melhor score da memória, pessoa citada e outros.</p>
+          <p>A escalação tem dois estágios. O roteador decide pela pergunta, e o modelo local ainda pode admitir que não dá conta respondendo <code>[[AJUDA]]</code>. Os dois sinais viram dado de treino. O roteador começa com 130 exemplos em português e melhora com <code>/feedback</code> e com um professor na nuvem que rotula as conversas reais. Sem chave da OpenAI, <code>cloud</code> vira <code>local_think</code>.</p>
+        </div>
+        <figure class="fig">
+          <figcaption class="fig-h">A decisão para a pergunta do Leo</figcaption>
+          <div class="routes">
+            <div class="route on"><span class="r-name">local</span><span class="r-bar"><i style="width:84%"></i></span><span class="r-val">0,84</span><span class="r-what">conversa, afeto, memória pessoal · alguns segundos</span></div>
+            <div class="route"><span class="r-name">local_think</span><span class="r-bar"><i style="width:9%"></i></span><span class="r-val">0,09</span><span class="r-what">contas, lógica, planejamento · +30 a 70 s</span></div>
+            <div class="route"><span class="r-name">cloud</span><span class="r-bar"><i style="width:7%"></i></span><span class="r-val">0,07</span><span class="r-what">conhecimento amplo, código · ~2 a 5 s + custo da API</span></div>
+          </div>
+        </figure>
+        <div class="layer-foot">
+          <div class="trace">
+            <p class="trace-h">na pergunta do Leo · /rota</p>
+<pre><span class="k">rota:</span> local via modelo
+<span class="d">[local=0.84, local_think=0.09, cloud=0.07]</span></pre>
+          </div>
+          <ul class="parts">
+            <li><code>router/features.py</code><span>13 traços</span></li>
+            <li><code>router/classifier.py</code><span>regressão logística</span></li>
+            <li><code>router/teacher.py</code><span>rótulos da nuvem</span></li>
+            <li><code>router/train.py</code><span>retreino</span></li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="layer" id="cerebro" style="--c:var(--violet)" aria-labelledby="t-cerebro">
+        <div class="layer-head"><span class="l-num">05</span><span class="l-group">Pensar</span></div>
+        <h3 id="t-cerebro">Cérebro</h3>
+        <p class="thesis">O modelo mais inteligente que cabe, medido no aparelho real.</p>
+        <div class="prose">
+          <p>Qwen3.5-9B via Ollama, cerca de 6,6 GB em Q4. É multimodal, então o mesmo modelo responde, enxerga, consolida a memória e reflete sobre a convivência. Local e nuvem falam a mesma API compatível com OpenAI, então trocar de modelo, de runtime ou de máquina é trocar uma variável de ambiente.</p>
+          <p>Três ajustes no Ollama valem tanto quanto o tamanho do modelo. Contexto fixo de 8K, porque no padrão o Ollama corta o começo do prompt sem avisar e leva junto a persona e as memórias. Cérebro e embedder presos na memória, para a próxima fala não pagar o carregamento. E atenção flash com cache KV em 8 bits.</p>
+          <p>A geração é limitada pela banda de memória. Num M1 básico, 68 GB/s divididos por 6,6 GB dão um teto de uns 10 tokens por segundo. Por isso <code>scripts/bench.py</code> mede no seu Mac e recomenda o maior modelo que passa de 8 tokens por segundo.</p>
+        </div>
+        <figure class="fig">
+          <figcaption class="fig-h">Onde cabem os 16 GB do M1 (aproximado)</figcaption>
+          <div class="ram-bar" role="img" aria-label="macOS 3,5 GB; Qwen3.5-9B com contexto 7,5 GB; Whisper 1 GB; Python, OpenCV e rostos 1 GB; EmbeddingGemma 0,3 GB; folga 2,7 GB.">
+            <i style="width:21.875%;--f:#4b443d"></i>
+            <i style="width:46.875%;--f:var(--violet)"></i>
+            <i style="width:6.25%;--f:#7c72c9"></i>
+            <i style="width:6.25%;--f:#5b5590"></i>
+            <i style="width:1.875%;--f:#d6cfff"></i>
+            <i class="free" style="width:16.875%"></i>
+          </div>
+          <div class="ram-ticks" aria-hidden="true"><span style="left:0">0</span><span style="left:25%">4</span><span style="left:50%">8</span><span style="left:75%">12</span><span style="left:100%">16 GB</span></div>
+          <ul class="ram-legend">
+            <li><i style="--f:#4b443d"></i>macOS<b>~3,5 GB</b></li>
+            <li><i style="--f:var(--violet)"></i>Qwen3.5-9B + contexto<b>~7,5 GB</b></li>
+            <li><i style="--f:#7c72c9"></i>Whisper<b>~1 GB</b></li>
+            <li><i style="--f:#5b5590"></i>Python, OpenCV, rostos<b>~1 GB</b></li>
+            <li><i style="--f:#d6cfff"></i>EmbeddingGemma<b>~0,3 GB</b></li>
+            <li><i class="free"></i>folga<b>~2,7 GB</b></li>
+          </ul>
+          <p class="fig-note">O 27B (17 a 20 GB) não cabe ao lado do resto. O que passa do 9B, o roteador manda para a nuvem.</p>
+        </figure>
+        <div class="layer-foot">
+          <div class="trace">
+            <p class="trace-h">na pergunta do Leo</p>
+<pre><span class="k">qwen3.5:9b</span>  persona + sentimentos + memórias + fala
+→ <span class="s">"[carinhoso] Pescar! Ele adora."</span></pre>
+          </div>
+          <ul class="parts">
+            <li><code>llm/client.py</code><span>uma API, local e nuvem</span></li>
+            <li><code>llm/ollama_tune.py</code><span>contexto fixo, keep-alive</span></li>
+            <li><code>llm/embedder.py</code><span>EmbeddingGemma 256-d</span></li>
+            <li><code>scripts/bench.py</code><span>mede no seu Mac</span></li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="layer" id="guardrails" style="--c:var(--violet)" aria-labelledby="t-guardrails">
+        <div class="layer-head"><span class="l-num">06</span><span class="l-group">Pensar</span></div>
+        <h3 id="t-guardrails">Guardrails</h3>
+        <p class="thesis">O que sai de casa é mínimo e vai sem nomes.</p>
+        <div class="prose">
+          <p>Quando uma pergunta vai para a nuvem, <code>guard/privacy.py</code> monta o contexto só com os fatos recuperados para ela, nunca a memória inteira, e deixa de fora qualquer fato marcado como privado. Nomes viram papéis e voltam na resposta. CPF, telefone, e-mail e cartão são mascarados. Imagens, rostos e o bloco <q>Agora</q> nunca saem. O comando <code>/rota</code> mostra exatamente o que foi enviado.</p>
+          <p>Para uma casa com crianças, dá para ligar o Qwen3Guard-Gen-0.6B na entrada e na saída. Ele classifica cada fala como segura, insegura ou controversa e cabe ao lado do resto.</p>
+        </div>
+        <figure class="fig">
+          <figcaption class="fig-h">Uma frase antes e depois da pseudonimização</figcaption>
+          <div class="redact">
+            <div class="rd-row"><span class="rd-k">em casa</span><p>A <span class="pii">Larissa</span> pediu pro <span class="pii">Leo</span> ligar no <span class="pii">11 98765-4321</span> amanhã.</p></div>
+            <div class="rd-row out"><span class="rd-k">vai à nuvem</span><p>A <mark>[NOIVA]</mark> pediu pro <mark>[DONO]</mark> ligar no <mark>[TELEFONE]</mark> amanhã.</p></div>
+          </div>
+          <p class="fig-note">Os papéis são trocados de volta pelos nomes reais quando a resposta chega.</p>
+        </figure>
+        <div class="layer-foot">
+          <div class="trace">
+            <p class="trace-h">na pergunta do Leo</p>
+<pre><span class="k">nuvem</span>  nada saiu de casa <span class="d">(rota local)</span></pre>
+          </div>
+          <ul class="parts">
+            <li><code>guard/privacy.py</code><span>minimiza e pseudonimiza</span></li>
+            <li><code>guard/safety.py</code><span>Qwen3Guard, opcional</span></li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- ============================================================ III · RESPONDER -->
+      <div class="group-banner" id="g-responder" style="--c:var(--amber)">
+        <span class="gb-num" aria-hidden="true">III</span>
+        <div>
+          <h2>Responder</h2>
+          <p>A emoção escolhida vira fala, olhar e movimento. A boca acompanha o volume do áudio.</p>
+          <span class="state"><i></i>rosto âmbar · falando</span>
+        </div>
+      </div>
+
+      <section class="layer" id="emocoes" style="--c:var(--amber)" aria-labelledby="t-emocoes">
+        <div class="layer-head"><span class="l-num">07</span><span class="l-group">Responder</span></div>
+        <h3 id="t-emocoes">Emoções</h3>
+        <p class="thesis">Uma relação separada com cada pessoa da casa.</p>
+        <div class="prose">
+          <p>Afeição e confiança mudam devagar. Irritação, diversão, mágoa, confusão e orgulho sobem rápido e somem com meia-vida própria: a irritação em 10 minutos, a mágoa em uma hora. Uma ofensa do Leo deixa o Bip mais seco com o Leo, e só com ele. Quando a Larissa fala, o tom volta ao normal.</p>
+          <p>Toda resposta começa com uma de 13 etiquetas. A etiqueta é separada da fala e vai para o rosto, os LEDs e os servos. O Bip também aprende o estilo de cada pessoa (formalidade, humor, tamanho das frases) e, no sono, relê a convivência para ajustar esse estilo em no máximo 0,3 por noite.</p>
+          <p>O dono regula personalidade, humanidade e inteligência de 0 a 100. A inteligência mexe de verdade no limiar do roteador, e abaixo de 10 a nuvem desliga.</p>
+        </div>
+        <figure class="fig">
+          <figcaption class="fig-h">As 13 etiquetas, no rosto de verdade</figcaption>
+          <div class="emo">
+            <div class="emo-screen"><canvas id="face-emo" aria-hidden="true"></canvas><span class="screen-tag" id="emo-tag">[carinhoso]</span></div>
+            <div class="emo-chips" id="emo-chips" role="group" aria-label="Escolha uma emoção">
+              <button type="button" data-emo="feliz">feliz</button>
+              <button type="button" data-emo="curioso">curioso</button>
+              <button type="button" data-emo="carinhoso" aria-pressed="true">carinhoso</button>
+              <button type="button" data-emo="surpreso">surpreso</button>
+              <button type="button" data-emo="triste">triste</button>
+              <button type="button" data-emo="neutro">neutro</button>
+              <button type="button" data-emo="sono">sono</button>
+              <button type="button" data-emo="animado">animado</button>
+              <button type="button" data-emo="pensativo">pensativo</button>
+              <button type="button" data-emo="irritado">irritado</button>
+              <button type="button" data-emo="ironico">irônico</button>
+              <button type="button" data-emo="confuso">confuso</button>
+              <button type="button" data-emo="envergonhado">envergonhado</button>
+            </div>
+          </div>
+        </figure>
+        <div class="layer-foot">
+          <div class="trace">
+            <p class="trace-h">na pergunta do Leo</p>
+<pre><span class="k">[carinhoso]</span>  afeição alta com o Leo
+<span class="d">→ olhos de sorriso, bochechas, corações</span></pre>
+          </div>
+          <ul class="parts">
+            <li><code>core/emotion.py</code><span>relação por pessoa</span></li>
+            <li><code>core/persona.py</code><span>etiqueta e fala</span></li>
+            <li><code>profile.py</code><span>perfil aplicado de verdade</span></li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="layer" id="voz" style="--c:var(--amber)" aria-labelledby="t-voz">
+        <div class="layer-head"><span class="l-num">08</span><span class="l-group">Responder</span></div>
+        <h3 id="t-voz">Voz</h3>
+        <p class="thesis">A OpenAI Realtime dá a fluidez. Quem governa é o cérebro.</p>
+        <div class="prose">
+          <p>Na voz natural, quem fala é a Realtime da OpenAI, com interrupção e entonação. Ela tem personalidade própria, então a sessão abre sem resposta automática. Quando a transcrição chega, o cérebro grava a fala, avalia o que ela faz o Bip sentir por aquela pessoa, busca as memórias, confere as regras de criança e só então libera a resposta.</p>
+          <p>Esse portão tem prazo de 1,6 s. Se o cérebro demorar, a voz responde com o que já tinha e a conversa não trava. Depois de cada fala, regras sem modelo checam tom de assistente, listas, inglês e tamanho, e um desvio vira correção no turno seguinte.</p>
+          <p>Sem chave da OpenAI, tudo fica em casa: Whisper transcreve, o Qwen responde e o <code>say</code> do Mac fala.</p>
+        </div>
+        <figure class="fig">
+          <figcaption class="fig-h">O portão do cérebro, com as cores do rosto</figcaption>
+          <div class="gate">
+            <div class="gs listen"><b>Leo fala</b><span>transcrição chega</span></div>
+            <div class="gs think"><b>Cérebro decide</b><span>grava · sente · lembra · regras de criança</span></div>
+            <div class="gs speak"><b>Bip fala</b><span>response.create</span></div>
+          </div>
+          <div class="gate-scale" aria-hidden="true"><span></span><span>prazo 1,6 s · típico 0,5 a 1 s</span><span></span></div>
+        </figure>
+        <div class="layer-foot">
+          <div class="trace">
+            <p class="trace-h">na pergunta do Leo</p>
+<pre><span class="k">voz</span>  cérebro libera a resposta <span class="d">(prazo 1,6 s)</span></pre>
+          </div>
+          <ul class="parts">
+            <li><code>core/voice_governor.py</code><span>autoridade, portão, auditoria</span></li>
+            <li><code>sim/realtime.py</code><span>voz em tempo real</span></li>
+            <li><code>sim/voice.py</code><span>Whisper + say, offline</span></li>
+            <li><code>home/voice.py</code><span>a voz nos aparelhos</span></li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="layer" id="corpo" style="--c:var(--amber)" aria-labelledby="t-corpo">
+        <div class="layer-head"><span class="l-num">09</span><span class="l-group">Responder</span></div>
+        <h3 id="t-corpo">Corpo</h3>
+        <p class="thesis">Intenção no cérebro, execução no firmware.</p>
+        <div class="prose">
+          <p>O protocolo é JSON por linha, com 16 canais de servo e limites por junta. O emulador da tela e o firmware de referência (ESP32 com PCA9685) implementam as mesmas camadas de movimento, cada uma somada à de baixo. No fim, cada servo respeita a própria velocidade máxima, então nada teleporta.</p>
+          <p>A coreografia escolhe a postura pela emoção e pela intensidade do que o Bip sente com quem fala. Os gestos vêm de indicações de cena do modelo, como <code>*acena*</code>, separadas do texto antes da fala, de pistas no texto e de reações a eventos emocionais.</p>
+        </div>
+        <figure class="fig">
+          <figcaption class="fig-h">As camadas de movimento, de baixo para cima</figcaption>
+          <ol class="motion">
+            <li style="--k:4"><span class="m-n">limite</span><code>velocidade máxima de cada servo</code></li>
+            <li style="--k:8"><span class="m-n">respiração</span><code>{"cmd":"idle","on":true}</code></li>
+            <li style="--k:12"><span class="m-n">fala</span><code>{"cmd":"talk","on":true,"level":0.6}</code></li>
+            <li style="--k:16"><span class="m-n">olhar</span><code>{"cmd":"look","yaw":-15,"pitch":5,"ms":300}</code></li>
+            <li style="--k:20"><span class="m-n">gesto</span><code>{"cmd":"seq","name":"acenar","keys":[…]}</code></li>
+            <li style="--k:26"><span class="m-n">postura</span><code>{"cmd":"base","joints":{…},"ms":600}</code></li>
+          </ol>
+          <p class="fig-note">O app desenha o corpo com a telemetria real dos servos, a 10 quadros por segundo.</p>
+        </figure>
+        <div class="layer-foot">
+          <div class="trace">
+            <p class="trace-h">na pergunta do Leo</p>
+<pre><span class="k">corpo</span>  postura carinhosa · olhar no Leo
+<span class="d">     cabeça e braços marcam o ritmo da fala</span></pre>
+          </div>
+          <ul class="parts">
+            <li><code>body/protocol.py</code><span>JSON por linha</span></li>
+            <li><code>body/choreographer.py</code><span>emoção → postura e gesto</span></li>
+            <li><code>body/controller.py</code><span>emulador</span></li>
+            <li><code>firmware/esp_body/</code><span>ESP32 + PCA9685</span></li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- ============================================================ IV · BASTIDORES -->
+      <div class="group-banner" id="g-bastidores" style="--c:var(--rose)">
+        <span class="gb-num" aria-hidden="true">IV</span>
+        <div>
+          <h2>Bastidores</h2>
+          <p>Fila de tarefas, ajustes de personalidade e mudanças no próprio código. Nada disso atrasa a conversa.</p>
+          <span class="state"><i></i>em segundo plano</span>
+        </div>
+      </div>
+
+      <section class="layer" id="event-loop" style="--c:var(--rose)" aria-labelledby="t-loop">
+        <div class="layer-head"><span class="l-num">10</span><span class="l-group">Bastidores</span></div>
+        <h3 id="t-loop">Event loop</h3>
+        <p class="thesis">A conversa sempre passa na frente.</p>
+        <div class="prose">
+          <p>O Ollama atende um pedido por vez, e muita coisa quer o modelo: a conversa, a visão contínua, o sono, a auto-evolução. Toda tarefa entra numa fila com prioridade e custo estimado. Se uma pergunta chega enquanto o modelo gera algo de fundo, a geração é cortada e volta para a fila. Depois de 3 cortes ela termina sem interrupção, para nada ficar parado para sempre.</p>
+          <p>Respostas prontas esperam o robô terminar de falar: se a pergunta A acaba no meio da resposta de B, A espera a sua vez. Erros de rede voltam com recuo exponencial, e um disjuntor abre depois de falhas seguidas e entrega uma resposta de reserva na hora. A regra que mantém tudo vivo é simples. O cadeado do agente nunca fica preso durante uma chamada ao modelo nem durante a fala.</p>
+        </div>
+        <figure class="fig">
+          <p class="lane-k">a faixa do modelo, uma geração por vez</p>
+          <div class="lane-track" role="img" aria-label="A descrição da cena roda em segundo plano, é cortada quando a pergunta chega, o turno do Leo roda e depois a cena retoma.">
+            <span class="seg bg" style="flex:3">descrição da cena</span>
+            <span class="cut"></span>
+            <span class="seg fg" style="flex:4">turno do Leo</span>
+            <span class="seg bg" style="flex:2.6">cena retoma</span>
+          </div>
+          <ul class="prio">
+            <li><b>INTERACTIVE</b>a pessoa espera</li>
+            <li><b>REACTIVE</b>o robô reage</li>
+            <li><b>BACKGROUND</b>ninguém espera</li>
+          </ul>
+        </figure>
+        <div class="layer-foot">
+          <div class="trace">
+            <p class="trace-h">na pergunta do Leo</p>
+<pre><span class="k">fila</span>  turno INTERACTIVE corta a cena <span class="d">(BACKGROUND)</span>
+<span class="d">      a cena volta depois, sem perder a vez</span></pre>
+          </div>
+          <ul class="parts">
+            <li><code>core/scheduler.py</code><span>BrainLoop, PriorityGate</span></li>
+            <li><code>tests/test_scheduler.py</code><span>6 produtores × 60 tarefas</span></li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="layer" id="evolucao" style="--c:var(--rose)" aria-labelledby="t-evolucao">
+        <div class="layer-head"><span class="l-num">11</span><span class="l-group">Bastidores</span></div>
+        <h3 id="t-evolucao">Auto-evolução</h3>
+        <p class="thesis">O Bip ajusta o próprio jeito e desfaz o que piorar.</p>
+        <div class="prose">
+          <p>Numa thread própria, o Bip se observa: tamanho das respostas, começos repetidos, interrupções, avaliações, o sentimento das pessoas e a luz e o ruído da sala hora a hora. Cerca de 13 heurísticas explicáveis, e opcionalmente o modelo local, propõem mudanças pequenas, cada uma presa a uma métrica que quer melhorar.</p>
+          <p>Os limites são do dono. Cada parâmetro vive num corredor de 20 pontos para cada lado do valor que o dono escolheu, com espera de 2 horas entre mudanças e no máximo 6 por dia. Depois de algumas falas a métrica é medida de novo. Se piorou, a mudança é desfeita; se melhorou, fica. Uma regra como <q>à noite, −20 de energia</q> vale só naquele contexto e nunca é gravada no perfil.</p>
+        </div>
+        <figure class="fig">
+          <figcaption class="fig-h">O ciclo e o corredor</figcaption>
+          <ol class="cycle">
+            <li><span>1</span>observar</li>
+            <li><span>2</span>propor</li>
+            <li><span>3</span>decidir</li>
+            <li><span>4</span>aplicar</li>
+            <li><span>5</span>avaliar</li>
+          </ol>
+          <div class="corridor">
+            <div class="cor-head"><span>energia · exemplo</span><span>corredor 40 a 80</span></div>
+            <div class="cor-track">
+              <span class="cor-zone" style="left:40%;width:40%"></span>
+              <span class="cor-anchor" style="left:60%"><em>âncora do dono · 60</em></span>
+              <span class="cor-now" style="left:48%"><em>agora · 48</em></span>
+            </div>
+            <div class="cor-scale"><span>0</span><span>100</span></div>
+          </div>
+        </figure>
+        <div class="layer-foot">
+          <div class="trace">
+            <p class="trace-h">exemplo</p>
+<pre><span class="d">depois de uma noite de respostas longas e neutras,</span>
+<span class="k">reply_ratio ↓</span>  ele mesmo encurta e fica mais expressivo
+<span class="d">e desfaz se piorar</span></pre>
+          </div>
+          <ul class="parts">
+            <li><code>core/evolution.py</code><span>observa, propõe, avalia</span></li>
+            <li><code>core/environment.py</code><span>luz, ruído e rotina</span></li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="layer" id="codigo" style="--c:var(--rose)" aria-labelledby="t-codigo">
+        <div class="layer-head"><span class="l-num">12</span><span class="l-group">Bastidores</span></div>
+        <h3 id="t-codigo">Código vivo</h3>
+        <p class="thesis">O Bip propõe mudanças no próprio código, e o dono aprova.</p>
+        <div class="prose">
+          <p>Um pedido do dono (<q>corrige no seu código…</q>), uma ideia do próprio cérebro ou o mesmo erro duas vezes em uma hora viram uma intenção. O pipeline monta o contexto com um mapa do projeto, os arquivos do traceback e os testes do módulo, pede edições por trecho e valida tudo num sandbox: uma cópia sem dados, sem <code>.env</code> e sem chaves, com pytest num processo separado. Se algo falha, o erro volta ao modelo por mais algumas rodadas.</p>
+          <p>Linhas novas que executam comandos, usam rede, leem segredos ou usam pickle sobem o risco e bloqueiam a validação automática. A proposta chega ao painel com diff colorido, testes e custo. Aprovada, o Bip faz backup, escreve cada arquivo de forma atômica e reinicia. Se o processo novo cair antes de confirmar, o supervisor, que só usa a biblioteca padrão, restaura o backup e sobe a versão anterior.</p>
+          <p>O pipeline nunca reescreve os arquivos que garantem backup, rollback e aprovação.</p>
+        </div>
+        <figure class="fig">
+          <figcaption class="fig-h">De uma intenção a um Bip novo</figcaption>
+          <ol class="flow">
+            <li>intenção</li>
+            <li>contexto</li>
+            <li>proposta</li>
+            <li>sandbox · pytest</li>
+            <li class="you">dono aprova</li>
+            <li>backup + escrita atômica</li>
+            <li>reinício</li>
+          </ol>
+          <div class="outcomes">
+            <div class="oc ok"><b>subiu e confirmou</b><span><q>Voltei! Já estou rodando com…</q></span></div>
+            <div class="oc bad"><b>caiu antes de confirmar</b><span>o supervisor restaura o backup e sobe a versão anterior</span></div>
+          </div>
+        </figure>
+        <div class="layer-foot">
+          <div class="trace">
+            <p class="trace-h">exemplo · no terminal</p>
+<pre><span class="k">/codigo</span> corrigir: a visão trava quando o gato aparece
+<span class="d">/propostas · /aprovar id · /reverter id</span></pre>
+          </div>
+          <ul class="parts">
+            <li><code>selfcode/pipeline.py</code><span>contexto, proposta, correção</span></li>
+            <li><code>selfcode/sandbox.py</code><span>pytest isolado</span></li>
+            <li><code>selfcode/apply.py</code><span>backup e escrita atômica</span></li>
+            <li><code>selfcode/supervisor.py</code><span>reinício e rollback</span></li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- ============================================================ V · CASA -->
+      <div class="group-banner" id="g-casa" style="--c:var(--sage)">
+        <span class="gb-num" aria-hidden="true">V</span>
+        <div>
+          <h2>Casa</h2>
+          <p>O notebook vira servidor, qualquer tela vira o rosto e o Bip ganha ferramentas para agir.</p>
+          <span class="state"><i></i>pela casa</span>
+        </div>
+      </div>
+
+      <section class="layer" id="casa" style="--c:var(--sage)" aria-labelledby="t-casa">
+        <div class="layer-head"><span class="l-num">13</span><span class="l-group">Casa</span></div>
+        <h3 id="t-casa">Bip em casa</h3>
+        <p class="thesis">O notebook é o cérebro. Qualquer tela da casa vira o rosto.</p>
+        <div class="prose">
+          <p><code>./scripts/bip</code> sobe o mesmo cérebro sem janela e serve um app instalável. Qualquer celular, tablet ou TV no Wi‑Fi de casa abre direto, sem cadastro, e pedidos de fora da rede são recusados. Na primeira visita o aparelho ganha em silêncio um identificador, só para o Bip lembrar dele.</p>
+          <p>Quem está falando, o Bip vê pela câmera do aparelho. Quadros pequenos vão para o notebook, que reconhece o rosto com a mesma memória, e nada é gravado. Se a Lari pega o celular do Leo, quem fala é a Lari. De quem é cada aparelho ele descobre sozinho, por uma frase como <q>esse celular é meu</q> ou pela câmera vendo a mesma pessoa em momentos diferentes.</p>
+          <p>Voz e câmera exigem HTTPS, então o Bip cria uma autoridade certificadora só da casa e reemite o certificado quando o IP muda. Com chave da OpenAI, o navegador fala direto com a Realtime por WebRTC usando uma chave de 10 minutos, e o áudio nem passa pelo notebook.</p>
+        </div>
+        <figure class="fig">
+          <figcaption class="fig-h">Quem pode o quê</figcaption>
+<pre class="term">  Bip está no ar. Abra em qualquer aparelho da casa (mesmo Wi‑Fi) — sem cadastro:
+    <span class="u">https://bip.local:8443</span>   ·   <span class="u">https://192.168.0.10:8443</span>
+    só texto (sem certificado): http://192.168.0.10:8765</pre>
+          <table class="access">
+            <thead><tr><th>Quem</th><th>O que pode</th></tr></thead>
+            <tbody>
+              <tr><td>qualquer aparelho da casa</td><td>conversar por voz e texto, ver o rosto e o corpo, emprestar a câmera</td></tr>
+              <tr><td>quem o Bip reconhece</td><td>também ler a conversa da casa</td></tr>
+              <tr><td>criança reconhecida</td><td>modo criança e regras dos pais, valendo pela pessoa e não pelo aparelho</td></tr>
+              <tr><td>o dono</td><td>o painel completo, num aparelho em que a câmera já reconheceu o dono</td></tr>
+            </tbody>
+          </table>
+        </figure>
+        <div class="layer-foot">
+          <div class="trace">
+            <p class="trace-h">exemplo · um celular emprestado</p>
+<pre><span class="k">aparelho</span>  celular do Leo
+<span class="k">câmera vê</span>  Lari  <span class="d">→ quem fala é a Lari</span></pre>
+          </div>
+          <ul class="parts">
+            <li><code>home/api.py</code><span>porta de entrada sem cadastro</span></li>
+            <li><code>home/sight.py</code><span>quem fala pela câmera</span></li>
+            <li><code>home/devices.py</code><span>de quem é cada aparelho</span></li>
+            <li><code>home/certs.py</code><span>CA da casa</span></li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="layer" id="ferramentas" style="--c:var(--sage)" aria-labelledby="t-ferramentas">
+        <div class="layer-head"><span class="l-num">14</span><span class="l-group">Casa</span></div>
+        <h3 id="t-ferramentas">Ferramentas</h3>
+        <p class="thesis">O Bip age no mundo, com a permissão de quem está falando.</p>
+        <div class="prose">
+          <p>Um registro único descreve cada ferramenta uma vez e serve aos três cérebros: a voz do notebook, a voz dos aparelhos e o texto, local ou na nuvem. A permissão segue a pessoa reconhecida naquele momento, não o aparelho.</p>
+          <p>Conteúdo da web é dado, nunca ordem. Depois que o Bip lê uma página, ferramentas de efeito forte ficam travadas até uma pessoa falar de novo, então uma página não consegue mandar o Bip agir. Buscas saem sem dados pessoais e endereços da rede local são bloqueados.</p>
+          <p>Rodar comandos do sistema ficou de fora de propósito, porque seria a única capacidade capaz de abrir a máquina inteira pela rede.</p>
+        </div>
+        <figure class="fig">
+          <figcaption class="fig-h">O que ele sabe fazer</figcaption>
+          <div class="toolgrid">
+            <div><h4>Internet</h4><p><code>pesquisar</code><code>abrir_pagina</code><code>noticias</code><code>clima</code><code>cotacao</code><code>wikipedia</code><code>buscar_imagens</code></p></div>
+            <div><h4>Casa</h4><p><code>lembrete</code><code>lembretes</code><code>lista</code><code>avisar</code><code>mostrar</code></p></div>
+            <div><h4>Contas</h4><p><code>calcular</code><code>agora</code></p></div>
+            <div><h4>Criar</h4><p><code>gerar_imagem</code><code>arquivos</code></p></div>
+          </div>
+          <div class="levels">
+            <div style="--k:30"><b>livre</b><span>vale até para visita</span></div>
+            <div style="--k:55"><b>casa</b><span>exige alguém reconhecido</span></div>
+            <div style="--k:90"><b>dono</b><span>exige o dono da casa</span></div>
+          </div>
+          <div class="taint" aria-label="Sequência: pessoa fala, Bip lê a web, ferramenta forte recusada até nova fala humana">
+            <span>pessoa fala</span><em>→</em><span>Bip lê uma página</span><em>→</em><span class="no">escrever arquivo: recusado</span><em>até alguém falar de novo</em>
+          </div>
+        </figure>
+        <div class="layer-foot">
+          <div class="trace">
+            <p class="trace-h">exemplo</p>
+<pre><span class="k">abrir_pagina</span>  conteúdo marcado como não confiável
+<span class="k">arquivos</span>      recusado <span class="d">· a web foi lida depois da última fala</span></pre>
+          </div>
+          <ul class="parts">
+            <li><code>tools/registry.py</code><span>níveis e trava da web</span></li>
+            <li><code>tools/web.py</code><span>busca, páginas, anti-SSRF</span></li>
+            <li><code>tools/home.py</code><span>lembretes, listas, avisos</span></li>
+            <li><code>tools/loop.py</code><span>function calling no texto</span></li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="layer" id="painel" style="--c:var(--sage)" aria-labelledby="t-painel">
+        <div class="layer-head"><span class="l-num">15</span><span class="l-group">Casa</span></div>
+        <h3 id="t-painel">Painel</h3>
+        <p class="thesis">Tudo que o Bip sabe e sente, à vista e editável.</p>
+        <div class="prose">
+          <p>FastAPI com uma página em JavaScript puro, sem build. Personalidade com o efeito real mostrado ao vivo enquanto se arrasta o controle, o cérebro navegável (pessoas, fatos, histórias, grafo da família), sentimento, evolução, código e ferramentas. Toda rota passa pelo mesmo cadeado do agente, então a memória pode ser editada enquanto o robô conversa.</p>
+          <p>No modo parental, quando o Bip percebe que fala com uma criança, vira um amigo da mesma idade, e as regras dos pais valem por quem está falando. Regras de tema viram barreira antes do modelo. A avaliação dá notas por área, com 50 como o esperado para a idade, e sinaliza o que preocupa.</p>
+          <p>O dono também pode pedir por voz qualquer coisa que o painel faz, como <q>apaga o que você sabe sobre jabuticaba</q> ou <q>mostra o grafo de relações</q>. O Bip chama as mesmas rotas do painel por dentro do processo e desenha a resposta na tela a partir de dados, sem HTML vindo do modelo. Toda mudança fica auditada e pode ser desfeita.</p>
+        </div>
+        <figure class="fig">
+          <figcaption class="fig-h">Visões que o Bip desenha na tela de quem pediu</figcaption>
+          <p class="views"><code>grafo_relacoes</code><code>memoria</code><code>busca</code><code>pessoa</code><code>perfil</code><code>emocoes</code><code>sentimento</code><code>evolucao</code><code>conversas</code><code>aparelhos</code><code>parental</code><code>corpo</code><code>sistema</code></p>
+          <p class="fig-note">Qualquer outra rota de leitura do painel é desenhada automaticamente.</p>
+        </figure>
+        <div class="layer-foot">
+          <div class="trace">
+            <p class="trace-h">exemplo · por voz</p>
+<pre><span class="s">"mostra o grafo de relações"</span>
+<span class="k">painel</span> GET → <span class="k">visual</span> grafo_relacoes <span class="d">(só dados)</span></pre>
+          </div>
+          <ul class="parts">
+            <li><code>web/app.py</code><span>painel e eventos SSE</span></li>
+            <li><code>web/edit_agent.py</code><span>edição por voz</span></li>
+            <li><code>web/panel_tools.py</code><span>o Bip opera o painel</span></li>
+            <li><code>parental/service.py</code><span>modo criança</span></li>
+          </ul>
+        </div>
+      </section>
+
+    </div>
+  </div>
+
+  <section class="band wrap" id="principios" aria-labelledby="t-principios">
+    <div class="band-head">
+      <div>
+        <p class="eyebrow">o que segura tudo</p>
+        <h2 class="sec-h2" id="t-principios">Princípios</h2>
+      </div>
+      <p>Cinco regras atravessam as quinze camadas. Quando duas ideias brigam, são elas que decidem.</p>
+    </div>
+    <ul class="principles">
+      <li><h3>Local primeiro</h3><p>Conversa, afeto, memória da família e fatos simples resolvem em casa, sem internet e sem latência de rede. A nuvem enriquece, e o Bip continua funcionando sem ela.</p></li>
+      <li><h3>Um só contrato de API</h3><p>Cérebro local e nuvem falam a mesma API de chat compatível com OpenAI. Trocar o modelo, o runtime ou o hardware é mudar uma variável de ambiente.</p></li>
+      <li><h3>O modelo mais inteligente que cabe</h3><p>Escolhido por medição no aparelho real com <code>scripts/bench.py</code>, nunca por estimativa.</p></li>
+      <li><h3>Memória é um banco, não um prompt</h3><p>Memórias ficam num SQLite com busca semântica e lexical, organizadas por pessoa. Só o que importa para a fala atual entra no prompt.</p></li>
+      <li><h3>O que sai de casa é mínimo</h3><p>Antes de consultar a nuvem, fatos privados ficam, nomes viram papéis e dados de documento são mascarados.</p></li>
+    </ul>
+  </section>
+
+  <section class="band wrap" id="rodar" aria-labelledby="t-rodar">
+    <div class="band-head">
+      <div>
+        <p class="eyebrow">no seu Mac</p>
+        <h2 class="sec-h2" id="t-rodar">Rodar em casa</h2>
+      </div>
+      <p>Cinco minutos num Mac com Apple Silicon. Os scripts usam sempre o Python do projeto, então não é preciso ativar o venv.</p>
+    </div>
+    <ol class="run">
+      <li><div class="cmd"><code>git clone https://github.com/LeonardoPalis/bip-ai.git &amp;&amp; cd bip-ai</code><button class="copy" type="button" data-copy="git clone https://github.com/LeonardoPalis/bip-ai.git &amp;&amp; cd bip-ai">copiar</button></div><p>Baixa o código do <a href="https://github.com/LeonardoPalis/bip-ai" target="_blank" rel="noopener">GitHub</a> e entra na pasta.</p></li>
+      <li><div class="cmd"><code>./scripts/setup_mac.sh</code><button class="copy" type="button" data-copy="./scripts/setup_mac.sh">copiar</button></div><p>Instala o Ollama, baixa os modelos, cria o ambiente e treina o roteador.</p></li>
+      <li><div class="cmd"><code>./scripts/robo</code><button class="copy" type="button" data-copy="./scripts/robo">copiar</button></div><p>Conversa por texto no terminal, com <code>/rota</code>, <code>/dormir</code> e <code>/familia</code>.</p></li>
+      <li><div class="cmd"><code>./scripts/bip</code><button class="copy" type="button" data-copy="./scripts/bip">copiar</button></div><p>Põe o Bip no ar para os aparelhos da casa em <code>https://bip.local:8443</code>.</p></li>
+    </ol>
+    <p class="run-note">Sem Ollama ainda? <code>./scripts/bip --fake</code> mostra o app com um cérebro falso. Com <code>OPENAI_API_KEY</code> no <code>.env</code>, o Bip ganha voz natural e nuvem; sem a chave, ele é 100% local.</p>
+  </section>
+
+  <section class="band wrap" id="fases" aria-labelledby="t-fases">
+    <div class="band-head">
+      <div>
+        <p class="eyebrow">roteiro</p>
+        <h2 class="sec-h2" id="t-fases">Fases</h2>
+      </div>
+      <p>O cérebro veio primeiro. O corpo de verdade, com o firmware que já fala o mesmo protocolo do emulador, é a última fase.</p>
+    </div>
+    <ol class="phases">
+      <li class="done"><span class="ph-n">0</span><span class="ph-t"><b>Cérebro no Mac</b><span>chat de texto, memória em camadas, roteador local/nuvem, privacidade</span></span><span class="ph-s">no repositório</span></li>
+      <li class="done"><span class="ph-n">0.5</span><span class="ph-t"><b>Simulador</b><span>câmera como visão, janela como rosto, voz em tempo real interrompível</span></span><span class="ph-s">no repositório</span></li>
+      <li class="done"><span class="ph-n">0.7</span><span class="ph-t"><b>Painel e percepção social</b><span>sentimento, modo criança, emoções por pessoa, auto-evolução</span></span><span class="ph-s">no repositório</span></li>
+      <li class="now"><span class="ph-n">1</span><span class="ph-t"><b>Mac M1 de 16 GB</b><span>Qwen3.5-9B com contexto fixo, bench e doctor com orçamento de memória</span></span><span class="ph-s">agora</span></li>
+      <li><span class="ph-n">2</span><span class="ph-t"><b>Voz local melhor</b><span>TTS neural local, escuta contínua, cancelamento de eco</span></span><span class="ph-s">próxima</span></li>
+      <li><span class="ph-n">3</span><span class="ph-t"><b>Visão no corpo</b><span>a percepção na câmera do robô e o cumprimento a quem chega</span></span><span class="ph-s">próxima</span></li>
+      <li><span class="ph-n">4</span><span class="ph-t"><b>Corpo</b><span>ESP32 + PCA9685 com o firmware de referência e a montagem</span></span><span class="ph-s">próxima</span></li>
+    </ol>
+  </section>
+
+  <section class="wrap" id="github" aria-labelledby="t-github">
+    <div class="gh-cta">
+      <div>
+        <p class="eyebrow">código aberto · licença MIT</p>
+        <h2 id="t-github">O Bip inteiro está no GitHub</h2>
+        <p>As quinze camadas, os testes e o firmware do corpo. Clone, rode na sua casa, abra uma issue ou mande um pull request.</p>
+      </div>
+      <div class="gh-side">
+        <a class="gh-repo" href="https://github.com/LeonardoPalis/bip-ai" target="_blank" rel="noopener">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+          <span class="gh-repo-t"><b>LeonardoPalis/bip-ai</b><small>abrir no GitHub</small></span>
+          <i aria-hidden="true">↗</i>
+        </a>
+        <div class="cmd"><code>git clone https://github.com/LeonardoPalis/bip-ai.git</code><button class="copy" type="button" data-copy="git clone https://github.com/LeonardoPalis/bip-ai.git">copiar</button></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="foot wrap">
+  <a class="brand" href="#top">
+    <svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="20" fill="#2a2119"/><path d="M32 12v6" stroke="#d8cdbf" stroke-width="3" stroke-linecap="round"/><circle cx="32" cy="10" r="3.4" fill="#f5c451"/><rect x="10" y="20" width="44" height="32" rx="13" fill="#f2ebe1"/><rect x="15.5" y="25" width="33" height="22" rx="9" fill="#120f0d"/><rect x="23" y="30" width="5" height="9" rx="2.5" fill="#f5c451"/><rect x="36" y="30" width="5" height="9" rx="2.5" fill="#f5c451"/><path d="M28.5 42.5q3.5 2.6 7 0" stroke="#f5c451" stroke-width="1.8" fill="none" stroke-linecap="round"/></svg>
+    bip
+  </a>
+  <p>robo-brain 0.1.0 · licença MIT · ~28 mil linhas de Python · 307 testes</p>
+  <a class="gh-link" href="https://github.com/LeonardoPalis/bip-ai" target="_blank" rel="noopener"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>LeonardoPalis/bip-ai</a>
+</footer>
+
+<script>
+(() => {
+  "use strict";
+  const now = () => performance.now() / 1000;
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+  const lerp = (a, b, k) => a + (b - a) * k;
+  const reducedQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+  // ============================================================ rosto do Bip
+  // Mesma tabela e mesmo desenho do app da casa (brain/web/static/home/app.js).
+  const STYLE = {
+    neutro: { ew: 1, eh: 1, lid: 0, tilt: 0, mouth: 0.15, open: 0 },
+    feliz: { ew: 1, eh: 0.85, lid: 0.05, tilt: 0, mouth: 0.9, open: 0.18, squint: 0.15 },
+    carinhoso: { ew: 1, eh: 0.6, lid: 0, tilt: 0, mouth: 0.8, open: 0, arc: 1, blush: 1, hearts: 1 },
+    curioso: { ew: 1.04, eh: 1.06, lid: 0, tilt: 0, mouth: 0.25, open: 0.25, asym: 0.25, gx: 0.15, gy: -0.1 },
+    surpreso: { ew: 1.14, eh: 1.24, lid: 0, tilt: 0, mouth: 0, open: 0.85 },
+    triste: { ew: 1, eh: 0.85, lid: 0.18, tilt: -0.45, mouth: -0.8, open: 0, gy: 0.25 },
+    sono: { ew: 1.04, eh: 0.16, lid: 0, tilt: 0, mouth: 0.1, open: 0.1, zzz: 1, gy: 0.25 },
+    animado: { ew: 1.12, eh: 1.18, lid: 0, tilt: 0, mouth: 1, open: 0.5, sparkle: 1 },
+    pensativo: { ew: 1, eh: 0.95, lid: 0.28, tilt: -0.08, mouth: 0.05, open: 0, gx: 0.5, gy: -0.45 },
+    irritado: { ew: 1, eh: 0.82, lid: 0.3, tilt: 0.42, mouth: -0.35, open: 0 },
+    ironico: { ew: 1, eh: 0.9, lid: 0.22, tilt: 0, mouth: 0.35, open: 0, asym: 0.35, smirk: 1, gx: 0.35, gy: -0.2 },
+    confuso: { ew: 1, eh: 1.05, lid: 0, tilt: 0, mouth: 0, open: 0.15, asym: 0.5, gx: 0.4, gy: -0.3, question: 1 },
+    envergonhado: { ew: 1, eh: 0.8, lid: 0.15, tilt: -0.1, mouth: 0.3, open: 0, blush: 1, gx: 0.35, gy: 0.4 },
+  };
+  const KEYS = ["ew", "eh", "lid", "tilt", "mouth", "open", "arc", "blush", "asym", "smirk", "squint", "sparkle", "zzz", "question", "hearts"];
+
+  class FaceRig {
+    constructor(emotion) {
+      this.emotion = STYLE[emotion] ? emotion : "neutro";
+      const base = STYLE[this.emotion];
+      this.p = {};
+      for (const k of KEYS) this.p[k] = base[k] ?? (k === "ew" || k === "eh" ? 1 : 0);
+      this.mode = "idle";
+      this.gx = 0; this.gy = 0; this.tgx = 0; this.tgy = 0;
+      this.blink = 0; this.nextBlink = now() + 1.5; this.blinkT = -1;
+      this.nextSaccade = now() + 1.5; this.sacX = 0; this.sacY = 0;
+      this.talk = 0; this.level = 0;
+      this.look = null;
+      this.particles = [];
+    }
+    setEmotion(e) { this.emotion = STYLE[e] ? e : "neutro"; }
+    update(dt) {
+      const t = now();
+      const base = STYLE[this.emotion] || STYLE.neutro;
+      const tgt = {};
+      for (const k of KEYS) tgt[k] = base[k] ?? (k === "ew" || k === "eh" ? 1 : 0);
+      tgt.ew = clamp(lerp(1, tgt.ew, 0.7), 0.85, 1.1);
+      tgt.eh = clamp(lerp(1, tgt.eh, 0.7), 0.65, 1.15);
+      tgt.lid = clamp(tgt.lid * 0.7, 0, 0.2);
+      tgt.tilt = clamp(tgt.tilt * 0.7, -0.18, 0.18);
+      tgt.mouth = clamp(lerp(0.15, tgt.mouth, 0.7), -0.65, 0.7);
+      tgt.open = clamp(tgt.open * 0.7, 0, 0.45);
+      tgt.sparkle = 0;
+      const reduced = reducedQuery.matches;
+      const k = reduced ? 1 : 1 - Math.exp(-dt * 6);
+      for (const key of KEYS) this.p[key] = lerp(this.p[key], tgt[key], k);
+      // o app guarda "arc" (olhos ^ ^) no alvo; aqui ele entra suave
+      this.p.arc = lerp(this.p.arc, base.arc ?? 0, k);
+      let gx = base.gx ?? 0, gy = base.gy ?? 0;
+      if (this.look && base.gx === undefined) { gx = clamp(this.look[0] / 38, -1, 1) * 0.8; gy = clamp(-this.look[1] / 24, -1, 1) * 0.6; }
+      if (!reduced && t > this.nextSaccade) { this.sacX = (Math.random() - 0.5) * 0.35; this.sacY = (Math.random() - 0.5) * 0.22; this.nextSaccade = t + 1.2 + Math.random() * 3.2; }
+      const sac = this.look ? 0.35 : 1;
+      this.tgx = reduced ? 0 : clamp(gx + this.sacX * sac, -1, 1); this.tgy = reduced ? 0 : clamp(gy + this.sacY * sac, -1, 1);
+      const kg = reduced ? 1 : 1 - Math.exp(-dt * 14);
+      this.gx = lerp(this.gx, this.tgx, kg); this.gy = lerp(this.gy, this.tgy, kg);
+      if (reduced) { this.blinkT = -1; this.blink = 0; }
+      if (!reduced && this.blinkT < 0 && t > this.nextBlink && this.emotion !== "sono") this.blinkT = 0;
+      if (!reduced && this.blinkT >= 0) {
+        this.blinkT += dt;
+        const d = 0.16;
+        this.blink = this.blinkT < d / 2 ? this.blinkT / (d / 2) : Math.max(0, 1 - (this.blinkT - d / 2) / (d / 2));
+        if (this.blinkT >= d) { this.blinkT = -1; this.blink = 0; this.nextBlink = t + (Math.random() < 0.18 ? 0.22 : 2.2 + Math.random() * 3.8); }
+      }
+      if (reduced) this.particles = [];
+      const spawn = (kind, rate) => { if (Math.random() < rate * dt) this.particles.push({ kind, x: (Math.random() - 0.5) * 1.6, y: -0.25 + (Math.random() - 0.5) * 0.5, age: 0, life: 1.6 + Math.random(), s: 0.6 + Math.random() * 0.6 }); };
+      if (!reduced && (base.sparkle ?? 0) > 0.5) spawn("spark", 3.2);
+      if (!reduced && this.p.zzz > 0.5) spawn("z", 0.9);
+      if (!reduced && this.p.hearts > 0.5) spawn("heart", 0.9);
+      if (!reduced && this.p.question > 0.5 && !this.particles.some((q) => q.kind === "q")) this.particles.push({ kind: "q", x: 0.78, y: -0.55, age: 0, life: 2.4, s: 1 });
+      for (const q of this.particles) q.age += dt;
+      this.particles = this.particles.filter((q) => q.age < q.life);
+    }
+  }
+
+  function roundRect(ctx, x, y, w, h, r) {
+    r = Math.max(0, Math.min(r, w / 2, h / 2));
+    ctx.beginPath();
+    ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+  }
+
+  const AMBER = "#f5c451", AMBER2 = "#ffe39a", GLOW = "rgba(245,196,81,0.55)";
+  const FONT = '"Fredoka", ui-rounded, system-ui, sans-serif';
+
+  function drawFace(ctx, rig, cx, cy, U, t) {
+    const p = rig.p, gx = rig.gx, gy = rig.gy;
+    const breathe = 1 + Math.sin(t * 1.6) * 0.008;
+    for (const side of [-1, 1]) {
+      const asym = side > 0 ? p.asym : 0;
+      const ex = cx + side * 0.36 * U + gx * 0.09 * U;
+      const ey = cy - 0.08 * U + gy * 0.07 * U;
+      const persp = 1 + 0.07 * gx * side;
+      const w = 0.30 * U * p.ew * persp * (1 - 0.18 * asym) * breathe;
+      const fullH = 0.52 * U * p.eh * (1 - 0.28 * asym) * breathe;
+      const h = Math.max(0.035 * U, fullH * (1 - 0.94 * rig.blink));
+      const top = ey - h / 2;
+      const reach = w / 2 + 0.34 * U;
+      const padTop = 0.34 * U * clamp(1 - (p.lid + Math.abs(p.tilt) * 0.5) * 9, 0, 1);
+      const padBot = 0.34 * U * clamp(1 - p.squint * 9, 0, 1);
+      const openGlow = Math.min(padTop, padBot) / (0.34 * U);
+      if (openGlow < 1 && p.arc < 0.98) {
+        const vt = top + Math.max(0, p.lid) * h, vb = top + h - p.squint * h * 0.5;
+        const vis = Math.max(0.02 * U, vb - vt), hr = w / 2 + 0.2 * U, vr = vis / 2 + 0.16 * U;
+        ctx.save();
+        ctx.globalAlpha = (1 - openGlow) * (1 - p.arc);
+        ctx.translate(ex, (vt + vb) / 2); ctx.scale(1, vr / hr);
+        const hg = ctx.createRadialGradient(0, 0, 0, 0, 0, hr);
+        hg.addColorStop(0, "rgba(245,196,81,0.34)"); hg.addColorStop(0.55, "rgba(245,196,81,0.14)"); hg.addColorStop(1, "rgba(245,196,81,0)");
+        ctx.fillStyle = hg; ctx.beginPath(); ctx.arc(0, 0, hr, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      }
+      ctx.save();
+      const lidY = top + p.lid * h - padTop;
+      const slant = p.tilt * h * 0.55 * (reach / w);
+      const outer = ex + side * reach, inner = ex - side * reach;
+      ctx.beginPath();
+      ctx.moveTo(outer, lidY - slant); ctx.lineTo(inner, lidY + slant);
+      const botY = ey + h / 2 - p.squint * h * 0.5 + padBot;
+      ctx.lineTo(inner, botY); ctx.lineTo(outer, botY); ctx.closePath();
+      ctx.clip();
+      const arc = p.arc;
+      if (arc < 0.98) {
+        ctx.globalAlpha = 1 - arc;
+        if (openGlow > 0.02) { ctx.shadowColor = `rgba(245,196,81,${(0.55 * openGlow).toFixed(3)})`; ctx.shadowBlur = 0.22 * U; }
+        const g = ctx.createLinearGradient(0, top, 0, top + h);
+        g.addColorStop(0, AMBER2); g.addColorStop(0.55, AMBER); g.addColorStop(1, "#e8a92e");
+        ctx.fillStyle = g;
+        roundRect(ctx, ex - w / 2, top, w, h, Math.min(w, h) * 0.48);
+        ctx.fill();
+        ctx.shadowBlur = 0;
+        if (rig.blink < 0.5 && h > 0.12 * U) {
+          ctx.fillStyle = "rgba(255,250,235,0.85)";
+          ctx.beginPath(); ctx.ellipse(ex - w * 0.2 + gx * 0.03 * U, top + h * 0.24, w * 0.13, w * 0.13, 0, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = "rgba(255,250,235,0.45)";
+          ctx.beginPath(); ctx.ellipse(ex + w * 0.16, top + h * 0.5, w * 0.06, w * 0.06, 0, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+      ctx.restore();
+      if (arc > 0.02) {
+        ctx.save();
+        ctx.globalAlpha = arc;
+        ctx.shadowColor = GLOW; ctx.shadowBlur = 0.16 * U;
+        ctx.strokeStyle = AMBER; ctx.lineWidth = 0.075 * U; ctx.lineCap = "round";
+        ctx.beginPath(); ctx.arc(ex, ey + 0.07 * U, 0.13 * U, Math.PI * 1.12, Math.PI * 1.88); ctx.stroke();
+        ctx.restore();
+      }
+    }
+    if (p.blush > 0.02) {
+      ctx.save();
+      ctx.globalAlpha = 0.55 * p.blush;
+      ctx.fillStyle = "#ff7f9b"; ctx.shadowColor = "#ff7f9b"; ctx.shadowBlur = 0.12 * U;
+      for (const side of [-1, 1]) { ctx.beginPath(); ctx.ellipse(cx + side * 0.6 * U, cy + 0.22 * U, 0.1 * U, 0.055 * U, 0, 0, Math.PI * 2); ctx.fill(); }
+      ctx.restore();
+    }
+    const mx = cx + gx * 0.05 * U, my = cy + 0.36 * U + gy * 0.03 * U;
+    const mw = 0.36 * U * (1 + 0.12 * Math.abs(p.mouth));
+    const curve = p.mouth * 0.11 * U;
+    const smirk = p.smirk * 0.06 * U;
+    const open = clamp(p.open * 0.14 * U + rig.talk * 0.2 * U, 0, 0.26 * U);
+    ctx.save();
+    ctx.shadowColor = GLOW; ctx.shadowBlur = 0.1 * U;
+    ctx.lineCap = "round"; ctx.lineJoin = "round";
+    const lx = mx - mw / 2, rx = mx + mw / 2, ly = my - curve * 0.25, ry = my - curve * 0.25 - smirk;
+    if (open < 0.018 * U) {
+      ctx.strokeStyle = AMBER; ctx.lineWidth = 0.06 * U;
+      ctx.beginPath(); ctx.moveTo(lx, ly); ctx.quadraticCurveTo(mx, my + curve, rx, ry); ctx.stroke();
+    } else {
+      const wOpen = mw * (1 - 0.18 * clamp(open / (0.2 * U), 0, 1));
+      const l2 = mx - wOpen / 2, r2 = mx + wOpen / 2;
+      const mouth = new Path2D();
+      mouth.moveTo(l2, ly); mouth.quadraticCurveTo(mx, my + curve * 0.55 - open * 0.25, r2, ry);
+      mouth.quadraticCurveTo(mx, my + curve + open * 1.05, l2, ly);
+      mouth.closePath();
+      ctx.fillStyle = "#3a2209"; ctx.fill(mouth);
+      ctx.shadowBlur = 0;
+      ctx.save(); ctx.clip(mouth);
+      ctx.fillStyle = "rgba(255,127,155,0.8)";
+      ctx.beginPath(); ctx.ellipse(mx, my + curve + open * 0.95, wOpen * 0.3, open * 0.5, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+      ctx.shadowColor = GLOW; ctx.shadowBlur = 0.08 * U;
+      ctx.strokeStyle = AMBER; ctx.lineWidth = 0.05 * U; ctx.stroke(mouth);
+    }
+    ctx.restore();
+    for (const q of rig.particles) {
+      const a = Math.sin(Math.PI * clamp(q.age / q.life, 0, 1));
+      ctx.save();
+      ctx.globalAlpha = a;
+      if (q.kind === "spark") {
+        const x = cx + q.x * U, y = cy + q.y * U - q.age * 0.05 * U, r = 0.05 * U * q.s * (0.6 + 0.4 * Math.sin(q.age * 9));
+        ctx.fillStyle = AMBER2; ctx.shadowColor = AMBER; ctx.shadowBlur = 0.08 * U;
+        ctx.beginPath(); ctx.moveTo(x, y - r); ctx.quadraticCurveTo(x, y, x + r, y); ctx.quadraticCurveTo(x, y, x, y + r); ctx.quadraticCurveTo(x, y, x - r, y); ctx.quadraticCurveTo(x, y, x, y - r); ctx.fill();
+      } else if (q.kind === "z") {
+        ctx.fillStyle = AMBER2; ctx.font = `700 ${0.16 * U * q.s}px ${FONT}`;
+        ctx.fillText("z", cx + (0.55 + q.age * 0.12) * U, cy - (0.35 + q.age * 0.28) * U);
+      } else if (q.kind === "heart") {
+        const x = cx + (0.65 * Math.sign(q.x || 1) + Math.sin(q.age * 3) * 0.05) * U, y = cy - (0.2 + q.age * 0.3) * U, s = 0.06 * U * q.s;
+        ctx.fillStyle = "#ff8fa3"; ctx.shadowColor = "#ff8fa3"; ctx.shadowBlur = 0.06 * U;
+        ctx.beginPath(); ctx.moveTo(x, y + s * 0.9); ctx.bezierCurveTo(x - s * 1.6, y - s * 0.2, x - s * 0.6, y - s * 1.4, x, y - s * 0.5);
+        ctx.bezierCurveTo(x + s * 0.6, y - s * 1.4, x + s * 1.6, y - s * 0.2, x, y + s * 0.9); ctx.fill();
+      } else if (q.kind === "q") {
+        ctx.fillStyle = AMBER2; ctx.font = `700 ${0.3 * U}px ${FONT}`;
+        ctx.fillText("?", cx + q.x * U, cy + q.y * U - Math.sin(q.age * 3) * 0.03 * U);
+      }
+      ctx.restore();
+    }
+  }
+
+  // Um rosto num canvas: redimensiona, anima só quando está visível.
+  class FaceView {
+    constructor(canvas, emotion) {
+      this.canvas = canvas;
+      this.ctx = canvas.getContext("2d");
+      this.rig = new FaceRig(emotion);
+      this.visible = true;
+      this.last = now();
+      this.resize();
+      if ("ResizeObserver" in window) new ResizeObserver(() => this.resize()).observe(canvas);
+      if ("IntersectionObserver" in window) {
+        new IntersectionObserver((es) => { for (const e of es) { this.visible = e.isIntersecting; if (this.visible) this.kick(); } }).observe(canvas);
+      }
+      this.frame = this.frame.bind(this);
+      this.draw();
+      this.kick();
+    }
+    resize() {
+      const r = this.canvas.getBoundingClientRect();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      this.w = Math.max(1, r.width); this.h = Math.max(1, r.height);
+      this.canvas.width = Math.round(this.w * dpr); this.canvas.height = Math.round(this.h * dpr);
+      this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      this.draw();
+    }
+    draw() {
+      const { ctx, w, h } = this;
+      ctx.clearRect(0, 0, w, h);
+      const U = Math.min(w / 2.1, h / 1.5);
+      drawFace(ctx, this.rig, w / 2, h / 2 - 0.02 * U, U, now());
+    }
+    kick() { if (!this.running) { this.running = true; this.last = now(); requestAnimationFrame(this.frame); } }
+    frame() {
+      if (!this.visible || document.hidden) { this.running = false; return; }
+      const t = now();
+      const dt = Math.min(0.05, t - this.last); this.last = t;
+      this.rig.update(dt);
+      this.draw();
+      requestAnimationFrame(this.frame);
+    }
+  }
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) views.forEach((v) => v.kick()); });
+
+  const views = [];
+  const label = (e) => `[${e}]`;
+
+  // rosto do topo: segue o cursor, toque troca a emoção
+  const heroCanvas = document.getElementById("face-hero");
+  const heroBtn = document.getElementById("hero-screen");
+  const heroTag = document.getElementById("hero-tag");
+  if (heroCanvas && heroCanvas.getContext) {
+    const hero = new FaceView(heroCanvas, "feliz");
+    views.push(hero);
+    const cycle = ["feliz", "curioso", "carinhoso", "surpreso", "animado", "pensativo", "sono", "confuso", "ironico", "envergonhado", "triste", "irritado", "neutro"];
+    let i = 0;
+    heroBtn.addEventListener("click", () => {
+      i = (i + 1) % cycle.length;
+      hero.rig.setEmotion(cycle[i]);
+      heroTag.textContent = label(cycle[i]);
+    });
+    let idle;
+    window.addEventListener("pointermove", (ev) => {
+      const r = heroCanvas.getBoundingClientRect();
+      const dx = clamp((ev.clientX - (r.left + r.width / 2)) / (window.innerWidth / 2), -1, 1);
+      const dy = clamp((ev.clientY - (r.top + r.height / 2)) / (window.innerHeight / 2), -1, 1);
+      hero.rig.look = [dx * 38, -dy * 24];
+      clearTimeout(idle);
+      idle = setTimeout(() => { hero.rig.look = null; }, 2600);
+    }, { passive: true });
+  }
+
+  // rosto das emoções: as etiquetas mudam a expressão
+  const emoCanvas = document.getElementById("face-emo");
+  const emoTag = document.getElementById("emo-tag");
+  const chips = document.querySelectorAll("#emo-chips button");
+  if (emoCanvas && emoCanvas.getContext) {
+    const emo = new FaceView(emoCanvas, "carinhoso");
+    views.push(emo);
+    const pick = (btn) => {
+      const e = btn.dataset.emo;
+      emo.rig.setEmotion(e);
+      emoTag.textContent = label(e);
+      chips.forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
+    };
+    chips.forEach((b) => {
+      b.addEventListener("click", () => pick(b));
+      b.addEventListener("pointerenter", (ev) => { if (ev.pointerType === "mouse") pick(b); });
+      b.addEventListener("focus", () => pick(b));
+    });
+  }
+
+  // ============================================================ placas da pilha (isométricas)
+  const pts = (a) => a.map((p) => p.join(",")).join(" ");
+  const down = (p, d) => [p[0], p[1] + d];
+  const DARK = "#15120f";
+  function plate(n) {
+    const T = [120, 10], R = [230, 65], B = [120, 120], L = [10, 65], th = 18;
+    let s = "";
+    s += `<polygon points="${pts([L, B, down(B, th), down(L, th)])}" fill="${DARK}"/>`;
+    s += `<polygon points="${pts([B, R, down(R, th), down(B, th)])}" fill="${DARK}"/>`;
+    s += `<polygon points="${pts([L, B, down(B, th), down(L, th)])}" fill="currentColor" fill-opacity=".34"/>`;
+    s += `<polygon points="${pts([B, R, down(R, th), down(B, th)])}" fill="currentColor" fill-opacity=".2"/>`;
+    s += `<polygon points="${pts([T, R, B, L])}" fill="${DARK}"/>`;
+    s += `<polygon points="${pts([T, R, B, L])}" fill="currentColor" fill-opacity=".1" stroke="currentColor" stroke-opacity=".8" stroke-width="1.4" stroke-linejoin="round"/>`;
+    for (let k = 1; k < 4; k++) {
+      const f = k / 4;
+      const a = [L[0] + (T[0] - L[0]) * f, L[1] + (T[1] - L[1]) * f], b = [B[0] + (R[0] - B[0]) * f, B[1] + (R[1] - B[1]) * f];
+      const c = [L[0] + (B[0] - L[0]) * f, L[1] + (B[1] - L[1]) * f], e = [T[0] + (R[0] - T[0]) * f, T[1] + (R[1] - T[1]) * f];
+      s += `<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" stroke="currentColor" stroke-opacity=".13"/>`;
+      s += `<line x1="${c[0]}" y1="${c[1]}" x2="${e[0]}" y2="${e[1]}" stroke="currentColor" stroke-opacity=".13"/>`;
+    }
+    const hw = 14, hd = 7, hh = 9, sp = 40;
+    for (let i = 0; i < n; i++) {
+      const x = 120 + (i - (n - 1) / 2) * sp, y = 69;
+      const t0 = [x, y - hh - hd], t1 = [x + hw, y - hh], t2 = [x, y - hh + hd], t3 = [x - hw, y - hh];
+      s += `<polygon points="${pts([t3, t2, down(t2, hh), down(t3, hh)])}" fill="${DARK}"/>`;
+      s += `<polygon points="${pts([t2, t1, down(t1, hh), down(t2, hh)])}" fill="${DARK}"/>`;
+      s += `<polygon points="${pts([t3, t2, down(t2, hh), down(t3, hh)])}" fill="currentColor" fill-opacity=".62"/>`;
+      s += `<polygon points="${pts([t2, t1, down(t1, hh), down(t2, hh)])}" fill="currentColor" fill-opacity=".4"/>`;
+      s += `<polygon points="${pts([t0, t1, t2, t3])}" fill="currentColor"/>`;
+    }
+    return s;
+  }
+  document.querySelectorAll("svg.plate").forEach((svg) => { svg.innerHTML = plate(Number(svg.dataset.n) || 2); });
+
+  // ============================================================ trilho: camada atual
+  const railLinks = new Map();
+  document.querySelectorAll(".rail a").forEach((a) => railLinks.set(a.getAttribute("href").slice(1), a));
+  if ("IntersectionObserver" in window && railLinks.size) {
+    const io = new IntersectionObserver((entries) => {
+      for (const e of entries) {
+        if (!e.isIntersecting) continue;
+        railLinks.forEach((a) => a.classList.remove("active"));
+        const a = railLinks.get(e.target.id);
+        if (a) a.classList.add("active");
+      }
+    }, { rootMargin: "-40% 0px -55% 0px" });
+    document.querySelectorAll(".layer").forEach((s) => io.observe(s));
+  }
+
+  // ============================================================ copiar comandos
+  document.querySelectorAll(".copy").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const text = btn.dataset.copy;
+      const done = (msg) => { btn.textContent = msg; setTimeout(() => { btn.textContent = "copiar"; }, 1600); };
+      const fallback = () => {
+        const code = btn.parentElement.querySelector("code");
+        const range = document.createRange(); range.selectNodeContents(code);
+        const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range);
+        done("selecionado");
+      };
+      try {
+        navigator.clipboard.writeText(text).then(() => done("copiado"), fallback);
+      } catch (_) { fallback(); }
+    });
+  });
+})();
+</script>
+</body>
+</html>

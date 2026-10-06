@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Abre o simulador com o Python do projeto, sem depender de `source .venv/bin/activate`.
+set -euo pipefail
+source "$(dirname "$0")/_env.sh"
+cd "$ROOT"
+PY="$ROOT/.venv/bin/python"
+[ -x "$PY" ] || { echo "ambiente não encontrado; rode ./scripts/fix_env.sh"; exit 1; }
+# dependências novas (painel web, voz de quem fala) em venvs antigos
+"$PY" -c "import fastapi, uvicorn" 2>/dev/null || { echo "instalando fastapi/uvicorn (painel web)…"; "$PY" -m pip install -q -e "$ROOT" || true; }
+if ! "$PY" -c "import sherpa_onnx" 2>/dev/null; then
+  echo "instalando sherpa-onnx (reconhecimento de quem fala pela voz)…"; "$PY" -m pip install -q "sherpa-onnx>=1.10" || echo "  (sem sherpa-onnx: usando a impressão espectral)"
+fi
+VOICE_MODEL="$ROOT/data/models/wespeaker_en_voxceleb_CAM++.onnx"
+if [ ! -s "$VOICE_MODEL" ] || [ "$(wc -c < "$VOICE_MODEL")" -lt 20000000 ]; then
+  echo "baixando o modelo de voz (29 MB)…"
+  mkdir -p "$ROOT/data/models"
+  curl -fsSL "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_CAM%2B%2B.onnx" -o "$VOICE_MODEL" \
+    || { rm -f "$VOICE_MODEL"; echo "  (não baixou; usando a impressão espectral — rode ./scripts/setup_sim.sh depois)"; }
+fi
+# o Bip testa as próprias mudanças de código (pipeline auto-evolutivo) antes de mostrá-las: precisa do pytest
+"$PY" -c "import pytest" 2>/dev/null || { echo "instalando pytest (o Bip testa as próprias mudanças de código)…"; "$PY" -m pip install -q "pytest>=8" || true; }
+# supervisor: reinicia quando você aprova uma mudança de código e desfaz sozinho se ela impedir o Bip de subir
+# (ROBO_SEM_SUPERVISOR=1 roda direto, sem rollback automático)
+if [ "${ROBO_SEM_SUPERVISOR:-0}" = "1" ]; then exec "$PY" -m brain.sim.run "$@"; fi
+exec "$PY" -m brain.selfcode.supervisor -- "$PY" -m brain.sim.run "$@"
