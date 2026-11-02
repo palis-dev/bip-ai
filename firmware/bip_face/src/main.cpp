@@ -730,13 +730,13 @@ static void drawOverlays(float lx, float ly, float rx, float ry) {
   }
 }
 
-// O anel na borda da tela diz o que o Bip está fazendo (as cores do app): verde-água ouvindo, violeta pensando, âmbar falando.
+// O anel na borda da tela diz o que o Bip está fazendo (as cores do app): verde-água ouvindo, violeta pensando; falando, nenhum.
 static void drawRing(float dt) {
   static const uint8_t COL[N_MODE][3] = {{BG_R, BG_G, BG_B}, {111, 227, 193}, {169, 155, 255}, {245, 196, 81}};
   float a = 0;
   if (mode == LISTENING) a = 0.45f + 0.25f * sinf(tSec * 2.9f);
   else if (mode == THINKING) a = 0.07f;  // pensando: só um traço fino girando (abaixo), sem anel aceso
-  else if (mode == SPEAKING) a = 0.25f + 0.65f * talk;
+  // falando: sem anel (a boca já mostra)
   float k = 1 - expf(-dt * 8);
   ringR += (COL[mode][0] - ringR) * k;
   ringG += (COL[mode][1] - ringG) * k;

@@ -2,7 +2,7 @@
 
 É o corpo do Bip por enquanto: o cérebro (no Mac) diz o que ele sente e o que está fazendo, e a placa desenha
 sozinha a ~40 fps — piscar, olhar em volta, olhar para quem a câmera do notebook vê, a boca acompanhando a voz e um
-anel na borda com as cores do app (verde-água ouvindo, violeta pensando, âmbar falando). Sem o cérebro, ela vive
+anel na borda com as cores do app (verde-água ouvindo, um traço violeta pensando; falando, sem anel). Sem o cérebro, ela vive
 sozinha como o rostinho: faz caretas, fica com sono e dorme.
 
 O Bip continua livre para estar em qualquer lugar: o app no navegador e a tela mostram o mesmo Bip, ao mesmo tempo.
