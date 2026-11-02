@@ -8,6 +8,7 @@
 //   cérebro → rosto  {"cmd":"face","expr":"feliz","intensity":0.7}   expressão de fundo (a emoção do Bip)
 //                    {"cmd":"mode","mode":"listening"}                idle | listening | thinking | speaking
 //                    {"cmd":"talk","on":true,"level":0.6}             fala; level 0..1 = volume medido (sem level, a boca fala sozinha)
+//                    {"cmd":"say","text":"oi, tudo bem?"}             o texto da fala (minúsculo, sem acento): a boca forma as sílabas
 //                    {"cmd":"look","yaw":-15,"pitch":5}               olhar para alguém (graus, como a cabeça do corpo)
 //                    {"cmd":"react","expr":"riso","ms":1500}          reação rápida por cima da expressão
 //                    {"cmd":"sleep","on":true}                        dormir / acordar
@@ -160,7 +161,120 @@ static uint32_t talkAt = 0, talkLevelAt = 0;
 static float hostLookX = 0, hostLookY = 0;
 static bool hostLooking = false, hostSeen = false;
 static uint32_t hostLookAt = 0;
+static uint32_t talkStartAt = 0;
 static float modeK[N_MODE] = {1, 0, 0, 0};  // mistura suave entre os modos
+
+// ---------------------------------------------------------------- boca falada
+// A boca forma as sílabas do que o Bip está falando: o cérebro manda o texto ({"cmd":"say"}) e cada letra vira um
+// formato de boca (visema), no ritmo da fala, com a abertura pelo volume medido. Sem texto, inventa sílabas.
+
+enum Vis { V_REST, V_A, V_E, V_I, V_O, V_U, V_M, V_F, V_S, V_SH, V_C, N_VIS };
+struct Viseme { float open, width, round; };
+static const Viseme VIS[N_VIS] = {
+    {0.00f, 1.00f, 0.0f},  // REST  boca fechada
+    {1.00f, 1.05f, 0.0f},  // A
+    {0.55f, 1.22f, 0.0f},  // E
+    {0.32f, 1.32f, 0.0f},  // I
+    {0.78f, 0.68f, 0.8f},  // O
+    {0.45f, 0.52f, 1.0f},  // U
+    {0.00f, 0.92f, 0.0f},  // M B P  lábios fechados
+    {0.14f, 1.00f, 0.0f},  // F V
+    {0.12f, 1.18f, 0.0f},  // S Z    dentes juntos
+    {0.28f, 0.74f, 0.6f},  // X J CH bico
+    {0.30f, 1.00f, 0.0f},  // outras consoantes
+};
+static const float SPEECH_CPS = 14.0f;  // letras por segundo de uma fala em português
+static char sayText[420];
+static int sayLen = 0, sayIdx = 0;
+static float slotT = 0;
+static uint32_t sayAt = 0, silentSince = 0;
+static Vis procVis = V_REST;
+static uint32_t procUntil = 0;
+static float mOpen = 0, mWidth = 1, mRound = 0, speakK = 0;
+
+static Vis visOf(char c) {
+  switch (c) {
+    case 'a': return V_A;
+    case 'e': return V_E;
+    case 'i': case 'y': return V_I;
+    case 'o': return V_O;
+    case 'u': case 'w': return V_U;
+    case 'm': case 'b': case 'p': return V_M;
+    case 'f': case 'v': return V_F;
+    case 's': case 'z': case 'c': return V_S;
+    case 'x': case 'j': return V_SH;
+    case ' ': case ',': case ';': case ':': case '.': case '!': case '?': return V_REST;
+    default: return V_C;
+  }
+}
+static bool isPause(char c) { return c == ',' || c == ';' || c == ':' || c == '.' || c == '!' || c == '?'; }
+static float slotDur(char c) {  // segundos que cada letra ocupa
+  if (c == 'h') return 0;       // mudo em português
+  if (c == ' ') return 0.6f / SPEECH_CPS;
+  if (c == ',' || c == ';' || c == ':') return 3.5f / SPEECH_CPS;
+  if (c == '.' || c == '!' || c == '?') return 5.0f / SPEECH_CPS;
+  return 1.0f / SPEECH_CPS;
+}
+
+// alinha o texto com a fala que já começou (o texto da voz da nuvem chega com o áudio tocando)
+static void sayFrom(float seconds) {
+  sayIdx = 0;
+  slotT = seconds;
+  while (sayIdx < sayLen && slotT >= slotDur(sayText[sayIdx])) slotT -= slotDur(sayText[sayIdx++]);
+}
+
+static Vis proceduralVis(uint32_t now) {  // sem texto: sílabas inventadas (consoante, vogal, consoante…)
+  if (now >= procUntil) {
+    bool vogal = procVis == V_REST || procVis == V_M || procVis == V_F || procVis == V_S || procVis == V_SH || procVis == V_C;
+    int r = random(100);
+    if (vogal) {
+      procVis = r < 30 ? V_A : r < 55 ? V_E : r < 75 ? V_O : r < 90 ? V_I : V_U;
+      procUntil = now + random(90, 170);
+    } else {
+      procVis = r < 20 ? V_M : r < 32 ? V_F : r < 50 ? V_S : V_C;
+      procUntil = now + random(45, 90);
+    }
+  }
+  return procVis;
+}
+
+static void updateMouth(float dt) {
+  uint32_t now = millis();
+  bool fresh = now - talkLevelAt < 400;  // tem volume medido da voz
+  if (fresh && talkLevel < 0.06f) {
+    if (!silentSince) silentSince = now;
+  } else {
+    silentSince = 0;
+  }
+  bool silent = silentSince && now - silentSince > 120;
+
+  Viseme tgt = VIS[V_REST];
+  float amp = 0;
+  if (talkOn) {
+    Vis v;
+    if (sayIdx < sayLen) {
+      char c = sayText[sayIdx];
+      if (fresh && isPause(c) && talkLevel > 0.18f) {  // o áudio já voltou: pula a pausa
+        sayIdx++;
+        slotT = 0;
+      } else if (!(silent && !isPause(c) && c != ' ')) {  // no silêncio do áudio, espera no meio da palavra
+        slotT += dt;
+      }
+      while (sayIdx < sayLen && slotT >= slotDur(sayText[sayIdx])) slotT -= slotDur(sayText[sayIdx++]);
+      v = sayIdx < sayLen ? visOf(sayText[sayIdx]) : proceduralVis(now);
+    } else {
+      v = proceduralVis(now);
+    }
+    tgt = VIS[v];
+    amp = fresh ? (silent ? 0 : clampf(0.45f + talkLevel * 0.8f, 0, 1.15f)) : 0.85f + 0.15f * sinf(tSec * 17);
+  }
+  float ko = 1 - expf(-dt * 30), ks = 1 - expf(-dt * 20);
+  mOpen += (tgt.open * amp - mOpen) * ko;
+  mWidth += ((talkOn ? tgt.width : 1.0f) - mWidth) * ks;
+  mRound += ((talkOn ? tgt.round : 0.0f) - mRound) * ks;
+  speakK += ((talkOn ? 1.0f : 0.0f) - speakK) * (1 - expf(-dt * 8));
+  talk = mOpen;
+}
 static float ringR = BG_R, ringG = BG_G, ringB = BG_B, ringA = 0;
 
 static bool linked() { return hostAt && millis() - hostAt < 4000; }
@@ -283,8 +397,23 @@ static void handleJson(const char *line) {
     for (int i = 0; i < N_MODE; i++)
       if (!strcmp(m, MODE_NOME[i])) mode = (Mode)i;
     if (mode != IDLE) interact(mode == SPEAKING);
+  } else if (!strcmp(cmd, "say")) {  // o texto que ele vai falar (ou já está falando)
+    const char *t = doc["text"] | "";
+    strlcpy(sayText, t, sizeof(sayText));
+    sayLen = strlen(sayText);
+    sayAt = now;
+    if (talkOn) sayFrom((now - talkStartAt) / 1000.0f);
+    else sayIdx = 0, slotT = 0;
   } else if (!strcmp(cmd, "talk")) {
-    talkOn = doc["on"] | false;
+    bool on = doc["on"] | false;
+    if (on && !talkOn) {  // começou a falar: o texto que chegou há pouco é desta fala
+      talkStartAt = now;
+      if (now - sayAt < 8000) sayFrom(0);
+      else sayLen = 0;
+    } else if (!on && talkOn) {
+      sayLen = 0;
+    }
+    talkOn = on;
     talkAt = now;
     if (!doc["level"].isNull()) {
       talkLevel = clampf(doc["level"] | 0.0f, 0, 1);
@@ -510,17 +639,18 @@ static void drawEye(int side, float cx, float cy, float open, uint16_t col) {
 
 static void drawMouth(float mx, float my, uint16_t col) {
   const Face &f = face;
-  float W = f.mouthW;
-  float open = fmaxf(f.mouthOpen, talk * 0.95f);  // falando: a boca abre com o volume da voz
+  // falando: a boca da expressão vira uma boca de fala (largura neutra), com o formato da sílaba atual
+  float W = (f.mouthW + (32 - f.mouthW) * speakK) * mWidth;
+  float open = speakK > 0.05f ? f.mouthOpen * (1 - speakK) + mOpen : f.mouthOpen;
   if (expr == DORMINDO) open *= 0.7f + 0.3f * sinf(tSec * 1.3f);
-  if (talk > 0.05f) W += talk * 8;
-  float pos = fmaxf(f.mouthCurve, 0);
+  float curve = f.mouthCurve * (1 - 0.85f * mRound) * (1 - 0.4f * speakK);  // bico/"o" desfaz o sorriso
+  float pos = fmaxf(curve, 0);
   const int N = 28;
   float yt[N + 1], yb[N + 1], xs[N + 1];
   for (int i = 0; i <= N; i++) {
     float t = -1 + 2.0f * i / N;
-    float c = my + f.mouthCurve * 9 * (1 - t * t) - f.skew * 5 * t;
-    float o = open * 12 * sqrtf(fmaxf(0, 1 - t * t));
+    float c = my + curve * 9 * (1 - t * t) - f.skew * 5 * t;
+    float o = open * (12 + 4 * mRound) * powf(fmaxf(0, 1 - t * t), 0.5f - 0.2f * mRound);  // arredondada no "o"/"u"
     xs[i] = mx + t * W / 2;
     yt[i] = c - o * (1 - pos * 0.8f);
     yb[i] = c + o * (1 + pos * 0.6f);
@@ -531,6 +661,10 @@ static void drawMouth(float mx, float my, uint16_t col) {
       float x = xs[i], x2 = xs[i + 1];
       canvas.fillTriangle(x, yt[i], x2, yt[i + 1], x2, yb[i + 1], inner);
       canvas.fillTriangle(x, yt[i], x2, yb[i + 1], x, yb[i], inner);
+    }
+    if (speakK > 0.5f && open > 0.2f && mRound < 0.4f) {  // dentinhos de cima nas vogais abertas (a, e, i)
+      float yTop = yt[N / 2];
+      canvas.fillSmoothRoundRect(mx - W * 0.28f, yTop + 1, W * 0.56f, fminf(4, open * 6), 2, lgfx::color565(250, 240, 225));
     }
     if (open > 0.35f) {
       float yc = yb[N / 2];
@@ -601,21 +735,24 @@ static void drawRing(float dt) {
   static const uint8_t COL[N_MODE][3] = {{BG_R, BG_G, BG_B}, {111, 227, 193}, {169, 155, 255}, {245, 196, 81}};
   float a = 0;
   if (mode == LISTENING) a = 0.45f + 0.25f * sinf(tSec * 2.9f);
-  else if (mode == THINKING) a = 0.22f;
+  else if (mode == THINKING) a = 0.07f;  // pensando: só um traço fino girando (abaixo), sem anel aceso
   else if (mode == SPEAKING) a = 0.25f + 0.65f * talk;
   float k = 1 - expf(-dt * 8);
   ringR += (COL[mode][0] - ringR) * k;
   ringG += (COL[mode][1] - ringG) * k;
   ringB += (COL[mode][2] - ringB) * k;
   ringA += (a - ringA) * k;
+  if (mode == THINKING) {  // discreto: um traço fino e apagado girando devagar, com uma cauda que some
+    float a0 = fmodf(tSec * 130, 360) + 360;  // positivo mesmo com a cauda para trás
+    canvas.fillArc(120, 120, 115, 118, 0, 360, mix(ringR, ringG, ringB, ringA));
+    canvas.fillArc(120, 120, 115, 118, a0 - 40, a0 - 20, mix(ringR, ringG, ringB, 0.12f));
+    canvas.fillArc(120, 120, 115, 118, a0 - 20, a0, mix(ringR, ringG, ringB, 0.25f));
+    canvas.fillArc(120, 120, 115, 118, a0, a0 + 28, mix(ringR, ringG, ringB, 0.42f));
+    return;
+  }
   if (ringA < 0.02f) return;
   canvas.fillArc(120, 120, 111, 118, 0, 360, mix(ringR, ringG, ringB, ringA));
   canvas.fillArc(120, 120, 105, 111, 0, 360, mix(ringR, ringG, ringB, ringA * 0.25f));
-  if (mode == THINKING) {  // um pedaço do anel girando
-    float a0 = fmodf(tSec * 240, 360);
-    canvas.fillArc(120, 120, 109, 118, a0, a0 + 70, mix(ringR, ringG, ringB, 0.95f));
-    canvas.fillArc(120, 120, 109, 118, a0 + 180, a0 + 215, mix(ringR, ringG, ringB, 0.6f));
-  }
 }
 
 static void render(float dt) {
@@ -649,14 +786,7 @@ static void render(float dt) {
   gazeX += (0.5f - gazeX) * kT;
   gazeY += (-0.45f - gazeY) * kT;
 
-  // boca da fala: o volume medido pelo cérebro; sem medida, uma fala de mentirinha
-  float lv = 0;
-  if (talkOn) {
-    uint32_t now = millis();
-    if (now - talkLevelAt < 700) lv = talkLevel * (0.85f + 0.15f * sinf(tSec * 23));
-    else lv = 0.25f + 0.35f * fabsf(sinf(tSec * 11.3f) * sinf(tSec * 4.7f + 1.3f));
-  }
-  talk += (lv - talk) * (1 - expf(-dt * (lv > talk ? 30 : 12)));
+  updateMouth(dt);  // boca da fala: sílabas do texto, abertura pelo volume medido
 
   // piscada (dupla às vezes)
   float open = 1;

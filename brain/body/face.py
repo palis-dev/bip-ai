@@ -14,8 +14,10 @@ maioria dos ESP — não dá para ficar cutucando o ESP dos servos).
 from __future__ import annotations
 
 import glob
+import re
 import threading
 import time
+import unicodedata
 from collections import deque
 from typing import TYPE_CHECKING, Callable
 
@@ -33,6 +35,15 @@ GESTURE_FACE: dict[str, tuple[str, int]] = {
     "acenar": ("feliz", 1400), "cumprimentar": ("feliz", 1400), "orgulho": ("feliz", 1500), "cocar_cabeca": ("confuso", 1800),
     "dar_de_ombros": ("ironico", 1400), "encolher": ("envergonhado", 1600), "bocejar": ("sono", 2200), "negar": ("ironico", 900),
 }
+
+
+def speech_text(text: str, limit: int = 400) -> str:
+    """O texto da fala como a boca da tela lê: minúsculo, sem acento, sem emoji; "ch" vira "x" (o bico do "ch")."""
+    t = unicodedata.normalize("NFKD", (text or "").lower())
+    t = "".join(c for c in t if not unicodedata.combining(c))
+    t = t.replace("ch", "x").replace("lh", "l").replace("nh", "n").replace("qu", "k").replace("gu", "g")
+    t = re.sub(r"[^a-z0-9 ,.;:!?]+", " ", t)
+    return re.sub(r"\s+", " ", t).strip()[:limit]
 
 
 def _open_serial(port: str, baud: int):
@@ -106,6 +117,12 @@ class FaceLink:
         if on and level is not None:
             msg["level"] = round(max(0.0, min(1.0, level)), 2)
         self._send(msg)
+
+    def say(self, text: str) -> None:
+        """O que ele vai falar (ou começou a falar): a boca da tela forma as sílabas desse texto."""
+        t = speech_text(text)
+        if t:
+            self._send({"cmd": "say", "text": t})
 
     def look(self, yaw: float, pitch: float) -> None:
         lk = (round(float(yaw), 1), round(float(pitch), 1))

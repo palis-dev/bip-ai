@@ -185,6 +185,7 @@ class Body:
         plan = plan_reply(text, emotion, intensity=intensity, directions=directions, reactions=reactions)
         self.plan = plan
         self.express(emotion, intensity)
+        self._to_face("say", plan.text or text)  # a boca da tela fala estas sílabas
         now = time.time()
         self._scheduled = [(now + at, name, scale) for at, name, scale in plan.gestures]
         return plan

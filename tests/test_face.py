@@ -178,3 +178,19 @@ def test_sim_follows_the_voice_of_a_device(settings, store, embedder):
         assert "rosto" in sim._screen_command("")
     finally:
         body.close()
+
+
+def test_the_mouth_gets_the_words_it_will_say():
+    from brain.body.face import speech_text
+
+    assert speech_text("Oi, Leonardo! 😊 Chuva amanhã?") == "oi, leonardo! xuva amana?"
+    board = FakeBoard()
+    face = FaceLink("/dev/x", opener=lambda p, b: board, hello_timeout_s=0.4, scan_s=0.05)
+    body = Body()
+    body.face = face
+    try:
+        assert _wait(lambda: face.connected)
+        body.perform("*acena* Oi, tudo bem com você?", "feliz")
+        assert board.cmds("say")[-1] == {"cmd": "say", "text": "oi, tudo bem com voce?"}  # sem a indicação de cena
+    finally:
+        body.close()
