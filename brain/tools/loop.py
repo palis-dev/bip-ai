@@ -17,6 +17,9 @@ from collections.abc import Callable
 from .registry import ToolContext, ToolRegistry
 
 _INLINE = re.compile(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", re.S)
+# "vou checar o clima" sem chamar nada: modelo pequeno prometendo em vez de usar a ferramenta
+_PROMISE = re.compile(r"\b(?:vou|deixa eu|deixe-me|já vou|vou já)\s+(?:dar uma\s+)?(?:checar|verificar|ver|olhar|pesquisar|buscar|procurar|consultar|conferir)", re.I)
+_NUDGE = "Você disse que ia verificar, mas não chamou nenhuma ferramenta. Chame a ferramenta agora; não prometa."
 
 
 def parse_inline_calls(text: str, names: set[str]) -> list[dict]:
@@ -50,8 +53,18 @@ def _map_strings(obj, fn: Callable[[str], str]):
 def chat_with_tools(client, messages: list[dict], registry: ToolRegistry | None, ctx: ToolContext, *, kind: str = "text",
                     max_rounds: int = 4, name_map: dict[str, str] | None = None, on_call: Callable[[str, dict, object], None] | None = None,
                     **chat_kwargs):
-    """Devolve (ChatResult final, [ferramentas usadas])."""
-    specs = registry.specs(kind, ctx) if registry is not None else []
+    """Devolve (ChatResult final, [ferramentas usadas]).
+    No texto local (`kind="text"`), só vão as ferramentas que a fala pede (`select.pick_tools`): o modelo local lê o
+    prompt devagar e a descrição de todas custava ~30 s por turno. A nuvem recebe todas."""
+    names_wanted = None
+    if kind == "text" and registry is not None and getattr(registry.s, "tools_text_select", True):
+        from .select import pick_tools
+
+        said = [m["content"] for m in messages if m.get("role") == "user" and isinstance(m.get("content"), str)]
+        names_wanted = pick_tools(*said[-2:])
+        if not names_wanted:
+            return client.chat(messages, **chat_kwargs), []
+    specs = registry.specs(kind, ctx, names=names_wanted) if registry is not None else []
     if not specs or not getattr(client, "supports_tools", False):
         return client.chat(messages, **chat_kwargs), []
     names = {s["function"]["name"] for s in specs}
@@ -67,6 +80,10 @@ def chat_with_tools(client, messages: list[dict], registry: ToolRegistry | None,
         calls = list(getattr(res, "tool_calls", None) or [])
         if not calls and not last:
             calls = parse_inline_calls(res.text, names)
+        if not calls and not last and rnd == 0 and _PROMISE.search(res.text or ""):  # uma segunda chance, só uma
+            retry = msgs + [{"role": "assistant", "content": strip_inline(res.text)}, {"role": "user", "content": _NUDGE}]
+            res = client.chat(retry, tools=specs, **chat_kwargs)
+            calls = list(getattr(res, "tool_calls", None) or []) or parse_inline_calls(res.text, names)
         if not calls:
             res.text = strip_inline(res.text)
             return res, used

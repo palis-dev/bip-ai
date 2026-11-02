@@ -218,6 +218,7 @@ def test_chat_with_tools_executes_then_answers(agent):
 
 def test_text_brain_uses_tools_end_to_end(settings, tmp_path):
     settings.tools_enabled = True
+    settings.tools_text_cloud = False  # aqui é o laço de ferramentas do modelo local
 
     def responder(messages, thinking, json_mode):
         if json_mode:
@@ -276,3 +277,61 @@ def test_tools_access_levels_in_home():
     assert access_level("/api/tools", "GET") == "owner"
     assert access_level("/api/tools/pesquisar", "PUT") == "owner"
     assert access_level("/api/tools/files/imagens/x.png", "GET") == "device"  # cartões aparecem em qualquer aparelho
+
+
+def test_local_text_sends_only_the_tools_the_speech_asks_for(agent):
+    from brain.tools.select import pick_tools
+
+    assert pick_tools("oi") == set() and pick_tools("tudo bem com você?") == set()
+    assert pick_tools("vai chover amanhã?") == {"clima"}
+    assert {"lembrete", "lembretes"} <= pick_tools("me lembra daqui a 10 minutos de tirar o bolo")
+    assert "calcular" in pick_tools("quanto é 12 x 7?") and "cotacao" in pick_tools("quanto tá o dólar?")
+    assert "clima" in pick_tools("vai fazer frio em Curitiba?", "e amanhã?")  # a fala anterior vale para a continuação
+    assert {"pesquisar", "abrir_pagina"} <= pick_tools("quem ganhou o jogo ontem?")
+    client = FakeChatClient(queue=["[feliz] Oi!"])
+    client.supports_tools = True
+    res, used = chat_with_tools(client, [{"role": "system", "content": "s"}, {"role": "user", "content": "oi"}], agent.tools, ctx(agent), kind="text")
+    assert res.text and not used and not client.calls[-1].get("tools")  # um "oi" vai sem as ~2.400 palavras das ferramentas
+    client = FakeChatClient(queue=["[feliz] Vou ver o tempo."])
+    client.supports_tools = True
+    chat_with_tools(client, [{"role": "system", "content": "s"}, {"role": "user", "content": "vai chover hoje?"}], agent.tools, ctx(agent), kind="text")
+    assert [t["function"]["name"] for t in client.calls[-1]["tools"]] == ["clima"]
+
+
+def test_small_model_that_only_promises_gets_one_nudge(agent):
+    client = FakeChatClient(queue=["[feliz] Vou checar o clima pra você.", {"tool_calls": [{"name": "calcular", "arguments": {"expressao": "2+2"}}]},
+                                   "[feliz] Dá 4!"])
+    client.supports_tools = True
+    res, used = chat_with_tools(client, [{"role": "system", "content": "s"}, {"role": "user", "content": "quanto é 2+2?"}], agent.tools, ctx(agent), kind="text")
+    assert used and used[0]["name"] == "calcular" and "4" in res.text
+    assert "não prometa" in client.calls[1]["messages"][-1]["content"]
+
+
+def test_tool_requests_go_to_the_cloud_and_small_talk_stays_home(settings):
+    from brain.tools.select import wants_tools
+
+    assert wants_tools("e amanhã?", "vai chover hoje em Curitiba?") == {"clima"}
+    assert wants_tools("obrigado, Bip!", "vai chover hoje?") == set()  # agradecer não é continuação
+    settings.tools_enabled = True
+    a = build_fake_agent(settings, "nuvem")
+    a.local.responder = lambda *x: "[]" if x[2] else "[feliz] Oi, tudo bem!"
+
+    def cloud(messages, thinking, json_mode):
+        if any(m.get("role") == "tool" for m in messages):
+            return "[feliz] Marquei, daqui a 5 minutos eu te lembro!"
+        return {"tool_calls": [{"name": "lembrete", "arguments": {"texto": "beber água", "em_minutos": 5}}]}
+
+    a.cloud.responder = cloud
+    a.cloud.supports_tools = True
+    try:
+        if not a.cloud_available:
+            pytest.skip("cérebro falso sem nuvem")
+        hi = a.respond("oi")
+        assert hi.route == "local" and "Oi" in hi.text
+        r = a.respond("me lembra daqui a 5 minutos de beber água")
+        assert r.route == "cloud" and "pede ferramenta" in " ".join(r.decision.reasons)
+        assert r.tools_used and r.tools_used[0]["name"] == "lembrete" and r.tools_used[0]["ok"]
+        assert any("beber água" in str(x.public()) for x in a.tools.reminders.active())
+    finally:
+        a.tools.reminders.stop()
+        a.store.close()

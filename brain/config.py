@@ -92,6 +92,8 @@ class Settings(BaseSettings):
     tools_enabled: bool = True
     tools_text: bool = True  # o cérebro de texto (local e nuvem) também usa ferramentas, além da voz
     tools_max_rounds: int = Field(default=4, ge=1, le=8)  # ferramentas encadeadas num mesmo turno de texto
+    tools_text_cloud: bool = True  # pedido de ferramenta no texto vai para a nuvem (o modelo local pequeno erra ferramentas)
+    tools_text_select: bool = True  # no texto local, só vão as ferramentas que a fala pede (todas custam ~30 s de prompt no M1)
     tools_web_openai: bool = True  # com OPENAI_API_KEY, `pesquisar` usa a busca da OpenAI (resumo com fontes); senão DuckDuckGo/Bing/Wikipédia
     tools_web_model: str = "gpt-5-mini"
     tools_web_timeout_s: float = 12.0

@@ -568,6 +568,15 @@ class Agent:
                 intelligence=self.profile.intelligence,
             )
             history = self._history()  # antes de gravar a fala atual, para não duplicá-la
+            if decision.route != "cloud" and tool_ctx is not None and cloud_ok and self.cloud is not None and self.s.tools_text_cloud:
+                # pedido de ferramenta (lembrete, tempo, busca…) vai para a nuvem: o modelo local pequeno promete e não chama
+                from brain.tools.select import wants_tools
+
+                prev = next((m["content"] for m in reversed(history) if m["role"] == "user"), None)
+                wanted = wants_tools(user_text, prev)
+                if wanted:
+                    decision = RouteDecision(route="cloud", probs=decision.probs, source=decision.source,
+                                             reasons=[*decision.reasons, "pede ferramenta: " + ", ".join(sorted(wanted))])
             self.store.add_episode(self.session_id, "user", user_text, embedding=recall.query_vec, speaker_id=speaker_id)
             use_cloud = decision.route == "cloud" and self.cloud is not None and cloud_ok
             if use_cloud:
