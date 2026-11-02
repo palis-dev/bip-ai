@@ -162,11 +162,13 @@ def main(argv: list[str] | None = None) -> None:
             agent.voiceid = VoiceIdentifier(agent, voice_engine, s)
     except Exception as exc:  # noqa: BLE001 - opcional
         voice_id_msg = f"voz de quem fala: desligada ({exc})"
+    face_msg = ""
     if s.body_enabled and not args.sem_corpo:
-        from brain.body import build_body_driver
+        from brain.body import build_body_driver, build_face
 
         driver, _ = build_body_driver(s)
-        body = sim.enable_body(driver)
+        face, face_msg = build_face(s)
+        body = sim.enable_body(driver, face)
         body.telemetry_hz = 10.0  # os aparelhos desenham o corpo com a pose real, 10× por segundo
 
     speech = ServerSpeech(s)
@@ -236,7 +238,8 @@ def main(argv: list[str] | None = None) -> None:
     console.print(f"  [dim]{escape(cert_msg)} · {escape(camera_msg)} · {escape(engine_msg)} · {n_faces} rosto(s) · "
                   f"voz: {'natural (OpenAI Realtime) + ' if s.openai_api_key else ''}local ({'Whisper' if speech.stt_available else 'navegador'}) · "
                   f"{'bip.local anunciado' if ctx.mdns else ('mDNS: ' + escape(adv.error or 'desligado') if adv else 'mDNS desligado')}"
-                  f"{' · ' + escape(voice_id_msg) if voice_id_msg else ''}[/]")
+                  f"{' · ' + escape(voice_id_msg) if voice_id_msg else ''}"
+                  f"{' · ' + escape(face_msg) if face_msg else ''}[/]")
     if certs:
         console.print("  [dim]primeira vez num iPhone/iPad? no app, toque em “Ativar” (instala o certificado da casa e libera o microfone)[/]")
     console.print()

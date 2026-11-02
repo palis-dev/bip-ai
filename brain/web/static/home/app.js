@@ -876,7 +876,7 @@
       es.onopen = () => { this.retry = 0; document.body.classList.remove("offline"); };
       es.onerror = () => { document.body.classList.add("offline"); if (es.readyState === 2) setTimeout(() => this.connect(), Math.min(15000, 1000 * 2 ** this.retry++)); };
       const on = (kind, fn) => es.addEventListener(kind, (e) => { try { fn(JSON.parse(e.data).data || {}); } catch (err) { console.warn(err); } });
-      on("body", (d) => { if (d.kind === "pose") this.app.bodyTelemetry(d); });
+      on("body", (d) => { if (d.kind === "pose") this.app.bodyTelemetry(d); else if (d.kind === "toque") this.app.touched(d); });
       on("reply", (d) => this.app.remoteReply(d));
       on("transcript", (d) => this.app.remoteTranscript(d));
       on("presence", () => this.app.refreshNow());
@@ -1095,10 +1095,25 @@
     reportState(mode) {
       if (this._lastReport === mode && mode !== "speaking") return;
       this._lastReport = mode;
-      clearInterval(this._beat);
+      clearInterval(this._beat); clearInterval(this._levelBeat);
       const send = () => fetch("/api/voice/state", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode }) }).catch(() => {});
       send();
-      if (mode === "speaking") this._beat = setInterval(send, 5000); // o corpo continua "falando" enquanto a voz toca
+      if (mode === "speaking") {
+        this._beat = setInterval(send, 5000); // o corpo continua "falando" enquanto a voz toca
+        // o volume medido da voz vai para a boca do rosto de verdade (a tela do ESP32); sem medida, ela fala sozinha
+        let lastSent = -1, lastAt = 0, busy = false;
+        this._levelBeat = setInterval(() => {
+          let lv = 0;
+          try { lv = this.stage && !this.stage.synthTalk ? this.stage.levelFn() || 0 : 0; } catch { lv = 0; }
+          if (lv < 0.004 || busy) return;
+          lv = clamp(lv * 1.6, 0, 1);
+          const t = Date.now();
+          if (Math.abs(lv - lastSent) < 0.05 && t - lastAt < 400) return;
+          lastSent = lv; lastAt = t; busy = true;
+          fetch("/api/voice/level", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ level: Math.round(lv * 100) / 100 }) })
+            .catch(() => {}).finally(() => { busy = false; });
+        }, 100);
+      }
     },
     captionUser(text, final) {
       const c = this.ui && this.ui.capUser; if (!c) return;
@@ -1213,6 +1228,12 @@
     },
 
     // ---------------------------------------------------------------- o que vem do notebook
+    // alguém apertou o botão do rosto de verdade (a tela do ESP32): o Bip daqui também sente o carinho
+    touched(d) {
+      if (!this.stage || this.mode !== "idle") return;
+      this.stage.rig.setEmotion(d.gesto === "clique" ? "feliz" : "carinhoso");
+      this.emotionLockUntil = Date.now() + 2500;
+    },
     bodyTelemetry(d) {
       if (!this.stage) return;
       this.stage.setPose(d.pose);

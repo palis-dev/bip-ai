@@ -38,7 +38,7 @@ from brain.core.agent import Agent, Reply, build_agent
 from brain.core.scheduler import BrainLoop, Priority, Task
 from brain.core.persona import EMOJI
 from brain.profile import Profile
-from brain.body import GESTURES, Body, build_body_driver
+from brain.body import GESTURES, Body, build_body_driver, build_face
 from brain.body.poses import EMOTION_POSES
 from brain.sim.camera import FrameSource, list_cameras, open_camera, to_jpeg_b64
 from brain.sim.face_window import FaceRenderer, FaceState, FaceWindow
@@ -62,6 +62,7 @@ teclas na janela: espaço = falar · m = mudo · o = olhar · d = depuração ·
 /falar texto             o robô fala o texto (testa a voz)
 /gesto nome [0.3-1]      o corpo faz um gesto (acenar, abraco, comemorar, cocar_cabeca, dar_de_ombros, apontar, negar, concordar, encolher, rir, dancar…) · /gestos lista
 /postura emoção          postura de fundo do corpo (feliz, triste, irritado…) · /corpo estado dos 16 servos e do transporte (emulador/serial/tcp)
+/tela [expressão]        o rosto de verdade (ESP32 com a tela redonda): estado, ou uma reação rápida · /tela dormir · /tela acordar
 /sentimento              estado emocional percebido agora (voz + palavras + câmera) e o que o robô sente
 /evoluir                 roda um ciclo da auto-evolução agora · /evolucao mostra o que ele aprendeu sobre o próprio jeito
 /travar chave            trava algo para a evolução não mexer (humanity, verbosity, intelligence, traits, principles, rules, people) · /destravar chave
@@ -117,6 +118,8 @@ class Simulator:
         self.panel_url: str | None = None  # painel web, quando ligado
         self.events = None  # EventBus do painel (SSE), quando ligado
         self.body: Body | None = None  # corpo (emulador de servos na janela e/ou ESP de verdade)
+        # a voz que acontece num aparelho (navegador): o modo e o volume que ele conta, para o corpo e o rosto acompanharem
+        self.remote_voice: dict[str, dict] = {}
         self.state.show_body = settings.body_view
         # event loop do cérebro: fila com prioridade (responder > reagir > fundo), faixa exclusiva do modelo e entrega
         # dos resultados pela thread principal só quando o robô não está falando/ouvindo
@@ -203,13 +206,66 @@ class Simulator:
             self._last_scene_refresh = now
             self.jobs.put(("scene", scene.text))
 
-    def enable_body(self, driver=None) -> Body:
-        """Liga o corpo: comandos do cérebro vão para o emulador (janela) e, se houver, para o ESP."""
+    def enable_body(self, driver=None, face=None) -> Body:
+        """Liga o corpo: comandos do cérebro vão para o emulador (janela) e, se houver, para o ESP.
+        `face`: o rosto de verdade (`FaceLink`, ESP32 com a tela redonda) — recebe as mesmas intenções do corpo."""
         self.body = Body(driver)
+        self.body.face = face
         self.agent.body = self.body
         self.body.on_command.append(lambda e: self._publish("body", {"kind": "cmd", "line": e["line"], "ts": e["ts"]}))
         self.body.on_telemetry.append(lambda t: self._publish("body", {"kind": "pose", **t}, keep=False))
+        self.body.on_face.append(self._on_face_event)
         return self.body
+
+    _TOUCH_GESTURE = {"clique": ("rir", 0.5), "duplo": ("abraco", 0.6), "segurar": ("abraco", 0.8)}
+
+    def _on_face_event(self, ev: dict) -> None:
+        """Thread principal: a tela conectou/caiu ou alguém apertou o botão dela (um carinho no Bip)."""
+        kind = ev.get("ev")
+        if kind == "conectado":
+            self.out.put(("msg", f"[dim]🙂 rosto conectado em {escape(str(ev.get('port')))} ({escape(str(ev.get('fw')))})[/]"))
+            self._publish("body", {"kind": "rosto", "connected": True, "port": ev.get("port")})
+        elif kind == "desconectado":
+            self.out.put(("msg", "[dim]🙂 rosto desconectado (procurando de novo na USB)[/]"))
+            self._publish("body", {"kind": "rosto", "connected": False})
+        elif kind == "toque":
+            touch = str(ev.get("kind", "clique"))
+            self.out.put(("msg", f"[dim]🤗 carinho no rosto ({escape(touch)})[/]"))
+            name, scale = self._TOUCH_GESTURE.get(touch, ("rir", 0.5))
+            if self.body is not None:
+                self.body.gesture(name, scale, face=False)  # o rosto já reagiu sozinho
+            self._publish("body", {"kind": "toque", "gesto": touch})
+
+    def note_remote_voice(self, device_id: str, *, mode: str | None = None, level: float | None = None) -> None:
+        """Um aparelho conta o que o Bip está fazendo nele (ouvindo/pensando/falando) e o volume da fala."""
+        now = time.time()
+        rv = self.remote_voice.setdefault(device_id or "?", {"mode": "idle", "ts": now, "level": 0.0, "level_ts": 0.0})
+        if mode is not None:
+            rv["mode"], rv["ts"] = mode, now
+        if level is not None:
+            rv["level"], rv["level_ts"] = max(0.0, min(1.0, level)), now
+            if rv["mode"] != "speaking":
+                rv["mode"] = "speaking"
+            rv["ts"] = now
+
+    _MODE_RANK = {"speaking": 3, "listening": 2, "thinking": 1}
+
+    def _voice_now(self) -> tuple[str, float]:
+        """O que o Bip está fazendo agora, em qualquer lugar: a voz do notebook ou a de um aparelho. Volume 0 = sem medida."""
+        if self.state.mode != "idle":
+            return self.state.mode, self.state.level
+        now, best = time.time(), None
+        for rv in self.remote_voice.values():
+            m = rv["mode"]
+            # falando: o aparelho repete a cada 5 s; ouvindo/pensando não repetem (dura o turno)
+            if m == "idle" or now - rv["ts"] > (8.0 if m == "speaking" else 30.0):
+                continue
+            if best is None or self._MODE_RANK.get(m, 0) > self._MODE_RANK.get(best["mode"], 0):
+                best = rv
+        if best is None:
+            return "idle", 0.0
+        level = best["level"] if best["mode"] == "speaking" and now - best["level_ts"] < 0.5 else 0.0
+        return best["mode"], level
 
     def _body_intensity(self) -> float:
         """Quão forte o robô está sentindo com quem fala → amplitude da postura (0.4 discreto … 1.0 bem marcado)."""
@@ -457,7 +513,7 @@ class Simulator:
                                   f"como o {self.s.robot_name} se sente:\n{self.agent.feelings_block()}"))
         elif cmd in ("/evoluir", "/evolucao", "/evolução", "/travar", "/destravar", "/desfazer"):
             self.out.put(("help", evolution_command(self.agent, cmd, arg)))
-        elif cmd in ("/gesto", "/gestos", "/postura", "/corpo"):
+        elif cmd in ("/gesto", "/gestos", "/postura", "/corpo", "/tela"):
             self.out.put(("help", self._body_command(cmd, arg)))
         elif cmd == "/fila":
             d = self.loop.snapshot()
@@ -508,6 +564,8 @@ class Simulator:
             scale = float(parts[1]) if len(parts) > 1 else 1.0
             ms = self.body.gesture(parts[0], max(0.3, min(1.0, scale)))
             return f"gesto {parts[0]}: {ms} ms" if ms else f"gesto desconhecido: {parts[0]} (veja /gestos)"
+        if cmd == "/tela":
+            return self._screen_command(arg)
         if cmd == "/postura":
             if arg not in EMOTION_POSES:
                 return "posturas: " + ", ".join(EMOTION_POSES)
@@ -517,6 +575,24 @@ class Simulator:
         pose = ", ".join(f"{k} {v:+.0f}°" for k, v in d["pose"].items())
         return (f"corpo: {d['driver']['driver']} ({'conectado' if d['driver'].get('connected') else 'desconectado'}) · emulador {d['mirror']['fw']} · "
                 f"{d['commands']} comandos · emoção {d['emotion']} ({d['intensity']}) · gesto {d['gesture'] or '—'}\n{pose}")
+
+    def _screen_command(self, arg: str) -> str:
+        face = self.body.face if self.body is not None else None
+        if face is None:
+            return "rosto desligado (ROBO_FACE_PORT=auto procura o ESP32 com a tela na USB)"
+        if arg in ("dormir", "acordar"):
+            self.body.sleep(arg == "dormir")
+            return f"rosto: {arg}"
+        if arg:
+            face.react(arg, 2500)
+            return f"rosto: {arg} por 2,5 s (riso, love, surpreso, piscadinha, tonto, confuso, animado…)"
+        st = face.status()
+        if not st["connected"]:
+            return f"rosto: procurando na USB ({st['last_error'] or 'nenhuma placa respondeu ainda'})"
+        p = st.get("state") or {}
+        return (f"rosto: {st['fw']} em {st['port']} · mostrando {p.get('expr', '?')} (emoção {p.get('base', '?')}) · modo {p.get('mode', '?')}"
+                f" · {'dormindo' if p.get('sleep') == 2 else 'com sono' if p.get('sleep') == 1 else 'acordado'} · {st['sent']} mensagens\n"
+                "/tela expressão  reação rápida na tela · /tela dormir · /tela acordar")
 
     _SLOW_COMMANDS = ("/dormir", "/evoluir", "/olhar", "/falar", "/cena", "/fila")  # cuidam do próprio cadeado (chamam o modelo / falam)
 
@@ -896,7 +972,8 @@ class Simulator:
                         f0 = max(faces, key=lambda f: f.box[2] * f.box[3])
                         x, y, w, h = f0.box
                         face_at = (((x + w / 2) / snap_frame.shape[1]) * 2 - 1, ((y + h / 2) / snap_frame.shape[0]) * 2 - 1)
-                    self.state.body_pose = self.body.tick(mode=self.state.mode, level=self.state.level, face=face_at)
+                    body_mode, body_level = self._voice_now()
+                    self.state.body_pose = self.body.tick(mode=body_mode, level=body_level, face=face_at)
                 if self.agent.scene is not None and frame_i % 15 == 0:
                     self.state.scene = self.agent.scene.text[:90]
                     self.state.body_info = {"gesture": self.body.current_gesture, "last_cmd": self.body.log[-1]["line"] if self.body.log else "",
@@ -1083,8 +1160,10 @@ def main(argv: list[str] | None = None) -> None:
     console.print(f"  perfil: {escape(agent.profile.summary())}")
     if s.body_enabled and not args.sem_corpo:
         driver, body_msg = build_body_driver(s)
-        sim.enable_body(driver)
+        face, face_msg = build_face(s)
+        sim.enable_body(driver, face)
         console.print(f"  {escape(body_msg)} · 16 servos · tecla b alterna corpo/rosto · /gesto · /postura · /corpo")
+        console.print(f"  {escape(face_msg)} · /tela")
     if s.vision_stream_enabled and not args.sem_camera and not args.fake:
         sim.vision.start()
         console.print(f"  visão contínua: ligada (descreve a câmera com {s.local_model} quando a cena muda; mín. {s.vision_min_interval_s:.0f}s) · /cena")

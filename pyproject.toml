@@ -23,6 +23,7 @@ dependencies = [
     "zeroconf>=0.130",
     "beautifulsoup4>=4.12",
     "lxml>=5.0",
+    "pyserial>=3.5",
 ]
 
 [project.optional-dependencies]

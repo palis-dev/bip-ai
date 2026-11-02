@@ -9,6 +9,8 @@ PY="$ROOT/.venv/bin/python"
 "$PY" -c "import fastapi, uvicorn" 2>/dev/null || { echo "instalando fastapi/uvicorn…"; "$PY" -m pip install -q -e "$ROOT" || true; }
 # HTTPS da casa (microfone/câmera no celular), QR no terminal e bip.local na rede
 "$PY" -c "import cryptography, segno, zeroconf" 2>/dev/null || { echo "instalando cryptography, segno e zeroconf (HTTPS, QR e bip.local)…"; "$PY" -m pip install -q "cryptography>=42" "segno>=1.6" "zeroconf>=0.130" || true; }
+# o rosto de verdade (ESP32 com a tela redonda, firmware/bip_face) fala pela USB
+"$PY" -c "import serial" 2>/dev/null || { echo "instalando pyserial (rosto pela USB)…"; "$PY" -m pip install -q "pyserial>=3.5" || true; }
 "$PY" -c "import pytest" 2>/dev/null || { "$PY" -m pip install -q "pytest>=8" || true; }
 if [ "${ROBO_SEM_SUPERVISOR:-0}" = "1" ]; then exec "$PY" -m brain.home.run "$@"; fi
 exec "$PY" -m brain.selfcode.supervisor -- "$PY" -m brain.home.run "$@"

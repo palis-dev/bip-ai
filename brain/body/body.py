@@ -47,6 +47,8 @@ class Body:
         self.log: deque[dict] = deque(maxlen=60)
         self.on_command: list[Callable[[dict], None]] = []
         self.on_telemetry: list[Callable[[dict], None]] = []
+        self.on_face: list[Callable[[dict], None]] = []  # eventos da tela (toque no botão, conectou/desconectou)
+        self.face = None  # FaceLink: o rosto de verdade (ESP32 com a tela redonda), quando ligado
         self.commands = 0
 
     # ------------------------------------------------------------ transporte
@@ -66,6 +68,14 @@ class Body:
                     pass
         return resp
 
+    def _to_face(self, method: str, *args) -> None:
+        """O rosto recebe as mesmas intenções; um problema na tela nunca derruba o corpo."""
+        if self.face is not None:
+            try:
+                getattr(self.face, method)(*args)
+            except Exception:  # noqa: BLE001
+                pass
+
     # -------------------------------------------------------------- intenções
     def express(self, emotion: str, intensity: float | None = None, *, ms: int = 600) -> dict:
         """Postura de fundo da emoção. Intensidade: quão forte o robô está sentindo (0..1)."""
@@ -80,10 +90,11 @@ class Body:
         pose = emotion_pose(emotion, self.intensity)
         self.send(make("base", joints=pose, ms=ms, ease="inout"))
         self.send(make("idle", on=True) | {"energy": round(self.energy, 2)}, quiet=True)
+        self._to_face("expression", emotion, self.intensity)
         return pose
 
-    def gesture(self, name: str, scale: float = 1.0) -> int:
-        """Dispara um gesto da biblioteca. Devolve a duração em ms (0 se não existe)."""
+    def gesture(self, name: str, scale: float = 1.0, *, face: bool = True) -> int:
+        """Dispara um gesto da biblioteca. Devolve a duração em ms (0 se não existe). `face=False`: o rosto já reagiu sozinho."""
         g = GESTURES.get(name)
         if not g:
             return 0
@@ -93,10 +104,13 @@ class Body:
         dur = gesture_duration_ms(name)
         self.current_gesture = name
         self.gesture_until = time.time() + dur / 1000.0
+        if face:
+            self._to_face("gesture", name)
         return dur
 
-    def talk(self, on: bool, level: float = 0.5) -> None:
-        """Fala ligada/desligada com o volume do áudio (0..1). Reenvia no máximo ~10×/s e só quando muda."""
+    def talk(self, on: bool, level: float = 0.5, *, measured: bool = True) -> None:
+        """Fala ligada/desligada com o volume do áudio (0..1). Reenvia no máximo ~10×/s e só quando muda.
+        `measured=False`: volume inventado (sem envelope do áudio) — o servo usa, a boca do rosto fala sozinha."""
         now = time.time()
         level = max(0.0, min(1.0, level))
         changed = on != self._talk_on or abs(level - self._talk_level) > 0.08
@@ -106,6 +120,7 @@ class Body:
             return
         self._talk_on, self._talk_level, self._last_talk_sent = on, level, now
         self.send(make("talk", on=on, level=level), quiet=True)
+        self._to_face("talk", on, level if measured else None)
 
     def look_at(self, nx: float, ny: float, *, ms: int = 450) -> None:
         """Olhar para um ponto da imagem da câmera: nx, ny em −1..1 (0,0 = centro). Positivo em x = pessoa à direita da imagem.
@@ -127,12 +142,14 @@ class Body:
             return
         self._look, self._last_look_sent = (yaw, pitch), now
         self.send(make("look", yaw=yaw, pitch=pitch, ms=ms), quiet=True)
+        self._to_face("look", yaw, pitch)
 
     def look_center(self) -> None:
         self._look_filtered = None
         if self._look != (0.0, 0.0):
             self._look = (0.0, 0.0)
             self.send(make("look", yaw=0.0, pitch=0.0, ms=700), quiet=True)
+            self._to_face("look", 0.0, 0.0)
 
     # posturas por modo: ouvindo (inclina para a frente, orelhas em pé), pensando (mão no queixo), senão a da emoção
     _MODE_BLEND = {"listening": ("ouvindo", 0.7), "thinking": ("pensativo", 0.8)}
@@ -181,6 +198,12 @@ class Body:
         name, scale = REACTIONS[kind]
         return self.gesture(name, scale)
 
+    def sleep(self, on: bool) -> None:
+        """Dormir de verdade (o rosto apaga a luz e ronca); acorda com `sleep(False)`, com o botão ou se falar."""
+        if on:
+            self.express("sono", self.intensity)
+        self._to_face("sleep", on)
+
     # ------------------------------------------------------------------- tick
     def tick(self, now: float | None = None, *, mode: str | None = None, level: float = 0.0, face: tuple[float, float] | None = None) -> dict[str, float]:
         """Um quadro: gestos agendados, fala, olhar, passo dos servos emulados, telemetria. Devolve a pose para desenhar."""
@@ -196,19 +219,21 @@ class Body:
         if mode is not None and mode != self._mode:  # mudou de modo: a postura acompanha (ouvindo → inclina; pensando → mão no queixo)
             self._mode = mode
             self._apply_mode(mode)
+            self._to_face("mode", mode)
             if mode == "speaking":
                 self._next_beat = now + 3.5
         if mode is not None:
             if mode == "speaking":
                 # sem envelope de áudio (fala por `say`), um volume sintético que respira entre 0.25 e 0.55
                 synth = 0.3 + 0.25 * (0.5 + 0.5 * math.sin(now * 2.1) * math.sin(now * 0.7))
-                self.talk(True, level if level > 0 else synth)
+                self.talk(True, level if level > 0 else synth, measured=level > 0)
                 # uma "batida" de vez em quando enquanto fala, se não há gesto rolando: inclinar a cabeça, concordar
                 if now >= self._next_beat and self.current_gesture is None and not self._scheduled:
                     self.gesture("inclinar" if int(now) % 2 else "concordar", 0.45)
                     self._next_beat = now + 4.0 + (int(now * 7) % 4)
             elif self._talk_on:
                 self.talk(False, 0.0)
+        self._to_face("seen", face is not None)
         if face is not None:
             self.look_at(*face)
         elif now - self._last_look_sent > 4.0 and self._look != (0.0, 0.0):
@@ -221,6 +246,13 @@ class Body:
                 self.current_gesture = None
         if self.driver is not None:
             self.driver.step(now)
+        if self.face is not None:
+            for ev in self.face.events():
+                for cb in list(self.on_face):
+                    try:
+                        cb(ev)
+                    except Exception:  # noqa: BLE001
+                        pass
         if self.telemetry_hz and now - self._last_telemetry >= 1.0 / self.telemetry_hz and self.on_telemetry:
             self._last_telemetry = now
             data = self.telemetry()
@@ -248,6 +280,7 @@ class Body:
         return {
             **self.telemetry(), "commands": self.commands,
             "driver": self.driver.status() if self.driver is not None else {"driver": "sim", "connected": True},
+            "face": self.face.status() if self.face is not None else None,
             "mirror": self.mirror.status(),
             "joints": [{"name": j.name, "channel": j.channel, "lo": j.lo, "hi": j.hi, "vmax": j.vmax, "label": j.label, "group": j.group} for j in JOINTS.values()],
             "gestures": [{"name": n, "label": g.get("label", n), "ms": gesture_duration_ms(n)} for n, g in GESTURES.items()],
@@ -259,3 +292,5 @@ class Body:
     def close(self) -> None:
         if self.driver is not None:
             self.driver.close()
+        if self.face is not None:
+            self.face.close()

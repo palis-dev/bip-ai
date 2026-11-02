@@ -179,6 +179,9 @@ class Settings(BaseSettings):
     body_baud: int = 115200
     body_tcp_host: str = "bip-body.local"
     body_tcp_port: int = 8266
+    face_enabled: bool = True  # o rosto de verdade: ESP32-S3 com a tela redonda (firmware/bip_face)
+    face_port: str = "auto"  # auto (procura na USB) | /dev/cu.usbmodem1101 | off
+    face_baud: int = 115200
     body_view: bool = True  # a janela mostra o corpo inteiro (tecla b alterna para só o rosto)
     body_stage_directions: bool = True  # o modelo pode indicar um gesto entre asteriscos no começo da fala (*acena*)
 

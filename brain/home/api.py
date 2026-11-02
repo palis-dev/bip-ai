@@ -529,15 +529,31 @@ def install_home(app, agent, sim, bus, ctx: HomeContext | None = None) -> HomeCo
         mode = str(body.get("mode", "idle"))
         if mode not in ("idle", "listening", "thinking", "speaking"):
             raise HTTPException(400, "modo inválido")
+        measured = body.get("level") is not None
         level = max(0.0, min(1.0, float(body.get("level", 0.6) or 0.6)))
         ctx.voice_states[w.device_id] = (mode, time.time())
+        if sim is not None and hasattr(sim, "note_remote_voice"):  # o laço do simulador leva o modo ao corpo e ao rosto
+            sim.note_remote_voice(w.device_id, mode=mode)
         b = getattr(agent, "body", None)
         if b is not None:
             try:
-                b.talk(mode == "speaking", level)
+                b.talk(mode == "speaking", level, measured=measured)
             except Exception:  # noqa: BLE001
                 pass
         bus.publish("voice_state", {"device": w.name, "device_id": w.device_id, "mode": mode}, keep=False)
+        return {"ok": True}
+
+    @app.post("/api/voice/level")
+    def voice_level(request: Request, body: dict = Body(...)) -> dict:
+        """Volume da voz do Bip tocando no aparelho (~10×/s enquanto ele fala): a boca do rosto de verdade acompanha."""
+        w = who(request)
+        try:
+            level = max(0.0, min(1.0, float(body.get("level", 0.0) or 0.0)))
+        except (TypeError, ValueError):
+            raise HTTPException(400, "level deve ser um número") from None
+        ctx.voice_states[w.device_id] = ("speaking", time.time())
+        if sim is not None and hasattr(sim, "note_remote_voice"):
+            sim.note_remote_voice(w.device_id, level=level)
         return {"ok": True}
 
     # ------------------------------------------------------------------ texto e voz local
