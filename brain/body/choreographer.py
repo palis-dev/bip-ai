@@ -50,7 +50,8 @@ _TEXT_CUES: list[tuple[re.Pattern, str, float]] = [
 
 EMOTION_INTENSITY_FLOOR = {"neutro": 0.0, "sono": 0.7, "surpreso": 0.9, "animado": 0.9}
 EMOTION_ENERGY = {"animado": 1.0, "feliz": 0.75, "curioso": 0.7, "surpreso": 0.8, "carinhoso": 0.5, "neutro": 0.5, "pensativo": 0.35, "irritado": 0.55,
-                  "ironico": 0.45, "confuso": 0.6, "envergonhado": 0.3, "triste": 0.2, "sono": 0.05, "ouvindo": 0.5}
+                  "ironico": 0.45, "confuso": 0.6, "envergonhado": 0.3, "triste": 0.2, "sono": 0.05, "ouvindo": 0.5,
+                  "alerta": 0.9}
 
 
 def split_stage_directions(text: str) -> tuple[str, list[str]]:

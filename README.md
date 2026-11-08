@@ -70,6 +70,15 @@ O notebook continua sendo o cérebro — modelo, memória, câmera, corpo, event
 
 Sem o certificado tudo funciona por texto em `http://<ip>:8765`. `bip.local` é anunciado por mDNS (Bonjour); se a rede não resolver, use o IP. Variáveis: `ROBO_WEB_PORT` (8765), `ROBO_HOME_HTTPS_PORT` (8443), `ROBO_HOME_NAME` (`bip` → `bip.local`), `ROBO_HOME_TRUST_SELF=0` (o notebook, pelo IP da rede, conta como um aparelho qualquer). Flags: `--porta`, `--porta-segura`, `--sem-https`, `--sem-mdns`, `--sem-corpo`, `--falar-aqui` (o notebook também fala), `--abrir`. O terminal continua aceitando os comandos `/` do simulador, e o `./scripts/bip` roda sob o supervisor (o software auto-evolutivo reinicia e desfaz como no `robo-sim`).
 
+## Toque no metal: porta e cerca
+
+Uma placa de toque capacitivo (ESP32-S3; firmware e ligação em `palis-site/toque-metal`) sente quando alguém encosta na porta ou na cerca de metal. Ligada na USB do notebook, `./scripts/bip` e `./scripts/robo-sim` a encontram sozinhos (`ROBO_TOUCH_PORT=auto`; o rosto escolhe as portas primeiro, para não ser reiniciado).
+
+- **Toque rápido** (soltou antes de 2 s): o Bip fica surpreso e avisa — *"Opa! Alguém encostou na porta."* Toques seguidos no mesmo lugar viram um aviso só.
+- **Toque contínuo** (alguém segurando): alarme. O rosto fica **vermelho** na hora (expressão `alerta`: na janela, na tela redonda e em todos os aparelhos) e ele fala *"Alguém está mexendo na porta! Vou ligar os alarmes!"*. O vermelho fica enquanto seguram e mais `ROBO_TOUCH_ALARM_HOLD_S` (10 s) depois que soltam.
+
+Os avisos saem pela voz do notebook ou pelos aparelhos da casa (como os lembretes) e entram na memória do dia. `/toque` mostra a placa e o alarme; `/toque rapido porta`, `/toque continuo cerca`, `/toque solto cerca` simulam sem placa; `/toque parar` encerra o alarme. O tempo que separa rápido de contínuo fica na placa (`continuo 2000` no monitor serial dela). A placa só aceita um programa na serial: com o Bip ligado, feche o `monitor.py` do toque-metal.
+
 ## Na conversa
 
 ```
@@ -341,6 +350,8 @@ brain/
   body/poses.py        posturas por emoção e biblioteca de gestos (keyframes)
   body/choreographer.py resposta (texto + emoção + sentimentos) → postura, gestos e seus instantes; indicações de cena (*acena*)
   body/body.py, drivers.py  Body (intenções → comandos; espelha no emulador), transportes sim/serial/tcp
+  body/touch.py        toque no metal: a placa de toque (porta/cerca) pela USB, eventos rápido/contínuo; procura a placa depois do rosto
+  sim/touch_alarm.py   o que o Bip faz com o toque no metal: rápido = aviso; contínuo = alarme (rosto vermelho "alerta", fala), /toque
   sim/run.py           robo-sim: loop câmera + percepção + janela + corpo + teclas, threads de terminal, de trabalho e de visão; --demo
 scripts/               bip, robo, robo-sim, robo-painel (lançadores), setup_mac.sh, setup_sim.sh, setup_pi.sh, demo.sh, fix_env.sh, doctor.py, bench.py
 firmware/esp_body/     firmware de referência do corpo (ESP8266/ESP32 + PCA9685) com o mesmo protocolo do emulador

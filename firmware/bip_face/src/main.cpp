@@ -70,14 +70,16 @@ static LGFX_Sprite canvas(&lcd);
 
 // ---------------------------------------------------------------- expressões
 // As do Bip (brain/body/poses.py: EMOTION_POSES) + as do rosto (riso, love, dormindo, piscadinha, tonto).
+// "alerta" (vermelho) é o alarme do toque no metal: alguém segurando a porta ou a cerca.
 
 enum Expr {
   NEUTRO, FELIZ, RISO, LOVE, SURPRESO, TRISTE, IRRITADO, SONO, DORMINDO, PISCADINHA, TONTO,
-  CARINHOSO, CURIOSO, PENSATIVO, OUVINDO, CONFUSO, ENVERGONHADO, ANIMADO, IRONICO, N_EXPR
+  CARINHOSO, CURIOSO, PENSATIVO, OUVINDO, CONFUSO, ENVERGONHADO, ANIMADO, IRONICO, ALERTA, N_EXPR
 };
 static const char *EXPR_NOME[N_EXPR] = {
     "neutro",    "feliz",   "riso",      "love",    "surpreso", "triste",       "irritado", "sono",    "dormindo", "piscadinha",
-    "tonto",     "carinhoso", "curioso", "pensativo", "ouvindo", "confuso", "envergonhado", "animado", "ironico"};
+    "tonto",     "carinhoso", "curioso", "pensativo", "ouvindo", "confuso", "envergonhado", "animado", "ironico",
+    "alerta"};
 
 // Todos os campos são float para a transição ser uma interpolação campo a campo.
 struct Face {
@@ -111,6 +113,7 @@ static const Face FACES[N_EXPR] = {
     {50, 52, 18, 46, 0.15, -0.10, 0.00, 0.30, 0.00, 20, 1.00, 0, 0, 0, 0.00, 0.35, 0.40, 0.0, 245, 180, 110},  // ENVERGONHADO
     {58, 70, 26, 46, 0.00, 0.00, 0.00, 1.00, 0.50, 40, 0.80, 0, 0, 0, 0.00, 0.00, 0.00, 0.0, 255, 215, 100},   // ANIMADO
     {50, 58, 18, 46, 0.22, 0.00, 0.00, 0.35, 0.00, 26, 0.10, 0, 0, 0, 0.35, 0.35, -0.20, 0.8, 245, 196, 81},   // IRONICO
+    {56, 62, 20, 46, 0.18, 0.35, 0.00, -0.40, 0.30, 24, 0.00, 0, 0, 0, 0.00, 0.00, 0.00, 0.0, 255, 45, 40},    // ALERTA (alarme do toque no metal)
 };
 
 static Expr exprFromName(const char *s) {

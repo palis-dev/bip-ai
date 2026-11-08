@@ -188,6 +188,13 @@ class FaceLink:
             self._send({"cmd": "sleep", "on": True})
         self._send({"cmd": "ping", "seen": self._seen})
 
+    def rejected_ports(self) -> set[str]:
+        """Portas que já não responderam como rosto: outra placa (o toque no metal) pode abri-las sem reiniciar a tela."""
+        try:
+            return set(self._rejected)
+        except RuntimeError:  # a thread do rosto mexeu no conjunto bem agora: na próxima volta
+            return set()
+
     @staticmethod
     def _list_ports() -> list[str]:
         return sorted({p for pat in PORT_PATTERNS for p in glob.glob(pat)})

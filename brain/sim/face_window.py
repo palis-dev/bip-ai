@@ -34,6 +34,7 @@ BG = (34, 30, 28)  # BGR
 EYE = (240, 200, 70)
 PUPIL = (60, 40, 20)
 MOUTH = (240, 200, 70)
+ALERT = (48, 48, 255)  # BGR: vermelho do alarme (toque contínuo no metal)
 BLUSH = (120, 110, 230)
 TEXT = (235, 235, 235)
 DIM = (150, 150, 150)
@@ -57,6 +58,7 @@ STYLE: dict[str, dict] = {
     "ironico": dict(eye_w=1.0, eye_h=0.9, lid=0.2, tilt=0.0, mouth=0.35, open=0.0, asym=0.35, smirk=1.0, gaze=(0.35, -0.2)),
     "confuso": dict(eye_w=1.0, eye_h=1.05, lid=0.0, tilt=0.0, mouth=0.0, open=0.15, asym=0.5, gaze=(0.4, -0.3)),
     "envergonhado": dict(eye_w=1.0, eye_h=0.8, lid=0.15, tilt=0.0, mouth=0.3, open=0.0, blush=True, gaze=(0.3, 0.4)),
+    "alerta": dict(eye_w=1.1, eye_h=1.1, lid=0.2, tilt=0.3, mouth=-0.3, open=0.25, color=ALERT),
 }
 
 MODES = ("idle", "listening", "thinking", "speaking")
@@ -175,9 +177,9 @@ class FaceRenderer:
         if blink:
             h = self._i(6)
         if st.get("arc") and not blink:
-            cv2.ellipse(img, (cx, cy + self._i(10)), (w, h), 0, 180, 360, EYE, self._th(14), cv2.LINE_AA)
+            cv2.ellipse(img, (cx, cy + self._i(10)), (w, h), 0, 180, 360, st.get("color", EYE), self._th(14), cv2.LINE_AA)
             return
-        cv2.ellipse(img, (cx, cy), (w, max(h, self._i(4))), 0, 0, 360, EYE, -1, cv2.LINE_AA)
+        cv2.ellipse(img, (cx, cy), (w, max(h, self._i(4))), 0, 0, 360, st.get("color", EYE), -1, cv2.LINE_AA)
         if h > self._i(20):
             px = int(cx + gaze[0] * w * 0.45)
             py = int(cy + gaze[1] * h * 0.45)
@@ -200,22 +202,22 @@ class FaceRenderer:
         curve = st.get("mouth", 0.0)
         opening = max(st.get("open", 0.0), talk)
         if opening > 0.2:
-            cv2.ellipse(img, (cx, cy), (self._i(22 + 18 * opening), self._i(10 + 30 * opening)), 0, 0, 360, MOUTH, -1, cv2.LINE_AA)
+            cv2.ellipse(img, (cx, cy), (self._i(22 + 18 * opening), self._i(10 + 30 * opening)), 0, 0, 360, st.get("color", MOUTH), -1, cv2.LINE_AA)
             if talk > 0.2 and curve > 0.3:  # sorriso por baixo da boca aberta
-                cv2.ellipse(img, (cx, cy - self._i(4)), (self._i(55), self._i(18 + 14 * opening)), 0, 20, 160, MOUTH, self._th(6), cv2.LINE_AA)
+                cv2.ellipse(img, (cx, cy - self._i(4)), (self._i(55), self._i(18 + 14 * opening)), 0, 20, 160, st.get("color", MOUTH), self._th(6), cv2.LINE_AA)
             return
         smirk = st.get("smirk", 0.0)
         if smirk and opening <= 0.2:  # sorrisinho de canto (ironia)
-            cv2.ellipse(img, (cx + self._i(12), cy - self._i(6)), (self._i(44), self._i(14)), -14 * smirk, 20, 150, MOUTH, self._th(8), cv2.LINE_AA)
+            cv2.ellipse(img, (cx + self._i(12), cy - self._i(6)), (self._i(44), self._i(14)), -14 * smirk, 20, 150, st.get("color", MOUTH), self._th(8), cv2.LINE_AA)
             return
         if abs(curve) < 0.05:
-            cv2.line(img, (cx - self._i(40), cy), (cx + self._i(40), cy), MOUTH, self._th(8), cv2.LINE_AA)
+            cv2.line(img, (cx - self._i(40), cy), (cx + self._i(40), cy), st.get("color", MOUTH), self._th(8), cv2.LINE_AA)
             return
         axes = (self._i(50 + 20 * abs(curve)), self._i(10 + 28 * abs(curve)))
         if curve > 0:
-            cv2.ellipse(img, (cx, cy - self._i(10)), axes, 0, 15, 165, MOUTH, self._th(8), cv2.LINE_AA)
+            cv2.ellipse(img, (cx, cy - self._i(10)), axes, 0, 15, 165, st.get("color", MOUTH), self._th(8), cv2.LINE_AA)
         else:
-            cv2.ellipse(img, (cx, cy + self._i(25)), axes, 0, 195, 345, MOUTH, self._th(8), cv2.LINE_AA)
+            cv2.ellipse(img, (cx, cy + self._i(25)), axes, 0, 195, 345, st.get("color", MOUTH), self._th(8), cv2.LINE_AA)
 
     def _text(self, img, lines) -> np.ndarray:
         if Image is None:

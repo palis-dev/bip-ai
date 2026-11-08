@@ -184,6 +184,10 @@ class Settings(BaseSettings):
     face_enabled: bool = True  # o rosto de verdade: ESP32-S3 com a tela redonda (firmware/bip_face)
     face_port: str = "auto"  # auto (procura na USB) | /dev/cu.usbmodem1101 | off
     face_baud: int = 115200
+    touch_enabled: bool = True  # toque no metal: placa de toque capacitivo na porta/cerca (palis-site/toque-metal)
+    touch_port: str = "auto"  # auto (procura na USB) | /dev/cu.usbmodem5CE52275071 | off
+    touch_baud: int = 115200
+    touch_alarm_hold_s: float = 10.0  # o rosto fica vermelho por mais esse tempo depois que soltam
     body_view: bool = True  # a janela mostra o corpo inteiro (tecla b alterna para só o rosto)
     body_stage_directions: bool = True  # o modelo pode indicar um gesto entre asteriscos no começo da fala (*acena*)
 

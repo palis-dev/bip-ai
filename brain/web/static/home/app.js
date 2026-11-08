@@ -100,10 +100,12 @@
     ironico: { ew: 1, eh: 0.9, lid: 0.22, tilt: 0, mouth: 0.35, open: 0, asym: 0.35, smirk: 1, gx: 0.35, gy: -0.2 },
     confuso: { ew: 1, eh: 1.05, lid: 0, tilt: 0, mouth: 0, open: 0.15, asym: 0.5, gx: 0.4, gy: -0.3, question: 1 },
     envergonhado: { ew: 1, eh: 0.8, lid: 0.15, tilt: -0.1, mouth: 0.3, open: 0, blush: 1, gx: 0.35, gy: 0.4 },
+    // alarme do toque no metal (alguém segurando a porta/cerca): olhos e boca vermelhos; não é uma emoção do modelo
+    alerta: { ew: 1.1, eh: 1.08, lid: 0.22, tilt: 0.35, mouth: -0.4, open: 0.3, red: 1 },
   };
-  const KEYS = ["ew", "eh", "lid", "tilt", "mouth", "open", "arc", "blush", "asym", "smirk", "squint", "sparkle", "zzz", "question", "hearts"];
+  const KEYS = ["ew", "eh", "lid", "tilt", "mouth", "open", "arc", "blush", "asym", "smirk", "squint", "sparkle", "zzz", "question", "hearts", "red"];
   const EMO_LABEL = { neutro: "tranquilo", feliz: "feliz", carinhoso: "carinhoso", curioso: "curioso", surpreso: "surpreso", triste: "triste", sono: "com sono",
-    animado: "animado", pensativo: "pensativo", irritado: "irritado", ironico: "irônico", confuso: "confuso", envergonhado: "envergonhado" };
+    animado: "animado", pensativo: "pensativo", irritado: "irritado", ironico: "irônico", confuso: "confuso", envergonhado: "envergonhado", alerta: "em alerta" };
   // emoção ao vivo pelas palavras enquanto ele fala (o servidor confirma no fim da fala)
   const CUES = [["animado", /\b(uau|incr[ií]vel|demais|que m[aá]ximo|sensacional|oba|eba)\b/i], ["carinhoso", /\b(te amo|carinho|querid[oa]|fofo|abra[cç]o|saudade)\b/i],
     ["surpreso", /\b(s[eé]rio\?|nossa|caramba|n[aã]o acredito|jura\?)\b/i], ["triste", /\b(triste|sinto muito|que pena|poxa|lament)\w*/i],
@@ -123,7 +125,7 @@
   // =================================================================== rosto (canvas)
   class FaceRig {
     constructor() {
-      this.p = { ...STYLE.neutro, arc: 0, blush: 0, asym: 0, smirk: 0, squint: 0, sparkle: 0, zzz: 0, question: 0, hearts: 0 };
+      this.p = { ...STYLE.neutro, arc: 0, blush: 0, asym: 0, smirk: 0, squint: 0, sparkle: 0, zzz: 0, question: 0, hearts: 0, red: 0 };
       this.target = { ...this.p };
       this.emotion = "neutro";
       this.mode = "idle";
@@ -196,10 +198,19 @@
   }
 
   const AMBER = "#f5c451", AMBER2 = "#ffe39a", GLOW = "rgba(245,196,81,0.55)";
+  // cores do rosto: âmbar do Bip, indo para o vermelho do alarme com p.red (0..1)
+  const hexRgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const mixHex = (a, b, t) => { const x = hexRgb(a), y = hexRgb(b); return `rgb(${x.map((v, i) => Math.round(v + (y[i] - v) * t)).join(",")})`; };
+  function facePalette(red) {
+    const r = clamp(red || 0, 0, 1);
+    const rgb = hexRgb("#f5c451").map((v, i) => Math.round(v + ([255, 59, 48][i] - v) * r)).join(",");
+    return { a: mixHex(AMBER, "#ff3b30", r), a2: mixHex(AMBER2, "#ff9a8f", r), a3: mixHex("#e8a92e", "#c62828", r), rgb, glow: `rgba(${rgb},0.55)` };
+  }
 
   /** Desenha o rosto com centro (cx, cy) e unidade U (≈ metade da largura do rosto). */
   function drawFace(ctx, rig, cx, cy, U, t, { glow = true } = {}) {
     const p = rig.p;
+    const pal = facePalette(p.red);
     const gx = rig.gx, gy = rig.gy;
     const breathe = 1 + Math.sin(t * 1.6) * 0.008;
     const think = rig.mode === "thinking";
@@ -226,7 +237,7 @@
         ctx.globalAlpha = (1 - openGlow) * (1 - p.arc);
         ctx.translate(ex, (vt + vb) / 2); ctx.scale(1, vr / hr);
         const hg = ctx.createRadialGradient(0, 0, 0, 0, 0, hr);
-        hg.addColorStop(0, "rgba(245,196,81,0.34)"); hg.addColorStop(0.55, "rgba(245,196,81,0.14)"); hg.addColorStop(1, "rgba(245,196,81,0)");
+        hg.addColorStop(0, `rgba(${pal.rgb},0.34)`); hg.addColorStop(0.55, `rgba(${pal.rgb},0.14)`); hg.addColorStop(1, `rgba(${pal.rgb},0)`);
         ctx.fillStyle = hg; ctx.beginPath(); ctx.arc(0, 0, hr, 0, Math.PI * 2); ctx.fill();
         ctx.restore();
       }
@@ -242,9 +253,9 @@
       const arc = p.arc;
       if (arc < 0.98) {
         ctx.globalAlpha = 1 - arc;
-        if (glow && openGlow > 0.02) { ctx.shadowColor = `rgba(245,196,81,${(0.55 * openGlow).toFixed(3)})`; ctx.shadowBlur = 0.22 * U; }
+        if (glow && openGlow > 0.02) { ctx.shadowColor = `rgba(${pal.rgb},${(0.55 * openGlow).toFixed(3)})`; ctx.shadowBlur = 0.22 * U; }
         const g = ctx.createLinearGradient(0, top, 0, top + h);
-        g.addColorStop(0, AMBER2); g.addColorStop(0.55, AMBER); g.addColorStop(1, "#e8a92e");
+        g.addColorStop(0, pal.a2); g.addColorStop(0.55, pal.a); g.addColorStop(1, pal.a3);
         ctx.fillStyle = g;
         roundRect(ctx, ex - w / 2, top, w, h, Math.min(w, h) * 0.48);
         ctx.fill();
@@ -260,8 +271,8 @@
       if (arc > 0.02) { // olhos de sorriso fechado (^ ^)
         ctx.save();
         ctx.globalAlpha = arc;
-        if (glow) { ctx.shadowColor = GLOW; ctx.shadowBlur = 0.16 * U; }
-        ctx.strokeStyle = AMBER; ctx.lineWidth = 0.075 * U; ctx.lineCap = "round";
+        if (glow) { ctx.shadowColor = pal.glow; ctx.shadowBlur = 0.16 * U; }
+        ctx.strokeStyle = pal.a; ctx.lineWidth = 0.075 * U; ctx.lineCap = "round";
         ctx.beginPath(); ctx.arc(ex, ey + 0.07 * U, 0.13 * U, Math.PI * 1.12, Math.PI * 1.88); ctx.stroke();
         ctx.restore();
       }
@@ -281,11 +292,11 @@
     const smirk = p.smirk * 0.06 * U;
     const open = clamp(p.open * 0.14 * U + rig.talk * 0.2 * U, 0, 0.26 * U);
     ctx.save();
-    if (glow) { ctx.shadowColor = GLOW; ctx.shadowBlur = 0.1 * U; }
+    if (glow) { ctx.shadowColor = pal.glow; ctx.shadowBlur = 0.1 * U; }
     ctx.lineCap = "round"; ctx.lineJoin = "round";
     const lx = mx - mw / 2, rx = mx + mw / 2, ly = my - curve * 0.25, ry = my - curve * 0.25 - smirk;
     if (open < 0.018 * U) {
-      ctx.strokeStyle = AMBER; ctx.lineWidth = 0.06 * U;
+      ctx.strokeStyle = pal.a; ctx.lineWidth = 0.06 * U;
       ctx.beginPath(); ctx.moveTo(lx, ly); ctx.quadraticCurveTo(mx, my + curve, rx, ry); ctx.stroke();
     } else {
       const wOpen = mw * (1 - 0.18 * clamp(open / (0.2 * U), 0, 1));
@@ -300,8 +311,8 @@
       ctx.fillStyle = "rgba(255,127,155,0.8)"; // língua
       ctx.beginPath(); ctx.ellipse(mx, my + curve + open * 0.95, wOpen * 0.3, open * 0.5, 0, 0, Math.PI * 2); ctx.fill();
       ctx.restore();
-      if (glow) { ctx.shadowColor = GLOW; ctx.shadowBlur = 0.08 * U; }
-      ctx.strokeStyle = AMBER; ctx.lineWidth = 0.05 * U; ctx.stroke(mouth);
+      if (glow) { ctx.shadowColor = pal.glow; ctx.shadowBlur = 0.08 * U; }
+      ctx.strokeStyle = pal.a; ctx.lineWidth = 0.05 * U; ctx.stroke(mouth);
     }
     ctx.restore();
     // ---- partículas e acentos
@@ -1316,9 +1327,12 @@
     },
     announce(d) {
       if (!this.forMe(d) || !d.text) return;
-      toast((d.kind === "lembrete" ? "⏰ " : d.kind === "aviso" ? "📣 " : "") + d.text, "", 7000);
+      toast((d.kind === "lembrete" ? "⏰ " : d.kind === "aviso" ? "📣 " : d.kind === "alarme" ? "🚨 " : "") + d.text, "", d.kind === "alarme" ? 12000 : 7000);
       this.captionBip(d.text);
-      if (this.mode === "idle" && this.stage) { this.stage.rig.setMode("speaking"); this.stage.synthTalk = true; this.stage.rig.setEmotion(d.kind === "lembrete" ? "animado" : "feliz"); }
+      // a expressão do aviso (o toque no metal manda "alerta", o vermelho do alarme); o corpo a mantém depois, pela telemetria
+      const expr = d.expression && STYLE[d.expression] ? d.expression : d.kind === "lembrete" ? "animado" : "feliz";
+      if (d.kind === "alarme") this.emotionLockUntil = Date.now() + 4000;
+      if (this.mode === "idle" && this.stage) { this.stage.rig.setMode("speaking"); this.stage.synthTalk = true; this.stage.rig.setEmotion(expr); }
       if (d.speak && !(this.rt && this.rt.active)) this.browserSay(d.text, () => { if (this.mode === "idle") { this.stage.rig.setMode("idle"); this.stage.synthTalk = false; } });
       else setTimeout(() => { if (this.mode === "idle" && this.stage) { this.stage.rig.setMode("idle"); this.stage.synthTalk = false; } }, Math.min(8000, 1500 + d.text.length * 55));
     },

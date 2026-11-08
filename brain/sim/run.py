@@ -38,12 +38,13 @@ from brain.core.agent import Agent, Reply, build_agent
 from brain.core.scheduler import BrainLoop, Priority, Task
 from brain.core.persona import EMOJI
 from brain.profile import Profile
-from brain.body import GESTURES, Body, build_body_driver, build_face
+from brain.body import GESTURES, Body, build_body_driver, build_face, build_touch
 from brain.body.poses import EMOTION_POSES
 from brain.sim.camera import FrameSource, list_cameras, open_camera, to_jpeg_b64
 from brain.sim.face_window import FaceRenderer, FaceState, FaceWindow
 from brain.sim.identity import IdentityLinker
 from brain.sim.perception import Perception, PerceptionEvent, build_engine
+from brain.sim.touch_alarm import TouchReactor
 from brain.sim.realtime import RealtimeVoice
 from brain.sim.voice import STT, TTS, MacSayTTS, NullSTT, NullTTS, Recorder, Speech, build_stt, build_tts, microphone_available
 from brain.sim.vision_stream import VISUAL_QUESTION_RE, VisionStream
@@ -63,6 +64,7 @@ teclas na janela: espaço = falar · m = mudo · o = olhar · d = depuração ·
 /gesto nome [0.3-1]      o corpo faz um gesto (acenar, abraco, comemorar, cocar_cabeca, dar_de_ombros, apontar, negar, concordar, encolher, rir, dancar…) · /gestos lista
 /postura emoção          postura de fundo do corpo (feliz, triste, irritado…) · /corpo estado dos 16 servos e do transporte (emulador/serial/tcp)
 /tela [expressão]        o rosto de verdade (ESP32 com a tela redonda): estado, ou uma reação rápida · /tela dormir · /tela acordar
+/toque [rapido|continuo|solto] [canal]  toque no metal (porta, cerca): estado, ou simula um toque · /toque parar encerra o alarme
 /sentimento              estado emocional percebido agora (voz + palavras + câmera) e o que o robô sente
 /evoluir                 roda um ciclo da auto-evolução agora · /evolucao mostra o que ele aprendeu sobre o próprio jeito
 /travar chave            trava algo para a evolução não mexer (humanity, verbosity, intelligence, traits, principles, rules, people) · /destravar chave
@@ -120,6 +122,8 @@ class Simulator:
         self.body: Body | None = None  # corpo (emulador de servos na janela e/ou ESP de verdade)
         # a voz que acontece num aparelho (navegador): o modo e o volume que ele conta, para o corpo e o rosto acompanharem
         self.remote_voice: dict[str, dict] = {}
+        # toque no metal (porta, cerca): rápido = aviso; contínuo = alarme com o rosto vermelho. Sem placa, /toque simula.
+        self.touch = TouchReactor(self, None, hold_s=settings.touch_alarm_hold_s)
         self.state.show_body = settings.body_view
         # event loop do cérebro: fila com prioridade (responder > reagir > fundo), faixa exclusiva do modelo e entrega
         # dos resultados pela thread principal só quando o robô não está falando/ouvindo
@@ -205,6 +209,10 @@ class Simulator:
         if self.realtime is not None and (scene.change or now - self._last_scene_refresh > 20.0):
             self._last_scene_refresh = now
             self.jobs.put(("scene", scene.text))
+
+    def enable_touch(self, link) -> None:
+        """Liga a placa de toque no metal (`TouchLink`): os eventos dela chegam à thread principal a cada quadro."""
+        self.touch.link = link
 
     def enable_body(self, driver=None, face=None) -> Body:
         """Liga o corpo: comandos do cérebro vão para o emulador (janela) e, se houver, para o ESP.
@@ -515,6 +523,8 @@ class Simulator:
             self.out.put(("help", evolution_command(self.agent, cmd, arg)))
         elif cmd in ("/gesto", "/gestos", "/postura", "/corpo", "/tela"):
             self.out.put(("help", self._body_command(cmd, arg)))
+        elif cmd == "/toque":
+            self.out.put(("help", self.touch.command(arg)))
         elif cmd == "/fila":
             d = self.loop.snapshot()
             g = d["model_gate"]
@@ -951,6 +961,7 @@ class Simulator:
                     if self.recorder.should_stop:
                         self.finish_listening()
                 self._speech_tick()
+                self.touch.tick()
                 # entregas do event loop (respostas, cumprimentos…): uma por quadro, só quando o robô pode receber
                 self.loop.deliver_ready(self._can_deliver(), max_items=1)
                 if self.realtime is None:  # na voz em tempo real, quem cuida do "pensando" é o cliente Realtime
@@ -997,6 +1008,8 @@ class Simulator:
             self.agent.stop_background()
             if self.body is not None:
                 self.body.close()
+            if self.touch.link is not None:
+                self.touch.link.close()
             if self.realtime is not None:
                 self.realtime.stop()
             self.stop_speaking()
@@ -1164,6 +1177,9 @@ def main(argv: list[str] | None = None) -> None:
         sim.enable_body(driver, face)
         console.print(f"  {escape(body_msg)} · 16 servos · tecla b alterna corpo/rosto · /gesto · /postura · /corpo")
         console.print(f"  {escape(face_msg)} · /tela")
+    touch_link, touch_msg = build_touch(s, sim.body.face if sim.body is not None else None)
+    sim.enable_touch(touch_link)
+    console.print(f"  {escape(touch_msg)} · /toque")
     if s.vision_stream_enabled and not args.sem_camera and not args.fake:
         sim.vision.start()
         console.print(f"  visão contínua: ligada (descreve a câmera com {s.local_model} quando a cena muda; mín. {s.vision_min_interval_s:.0f}s) · /cena")

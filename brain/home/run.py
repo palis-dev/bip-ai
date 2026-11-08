@@ -170,6 +170,10 @@ def main(argv: list[str] | None = None) -> None:
         face, face_msg = build_face(s)
         body = sim.enable_body(driver, face)
         body.telemetry_hz = 10.0  # os aparelhos desenham o corpo com a pose real, 10× por segundo
+    from brain.body import build_touch
+
+    touch_link, touch_msg = build_touch(s, sim.body.face if sim.body is not None else None)
+    sim.enable_touch(touch_link)
 
     speech = ServerSpeech(s)
     bus = EventBus()
@@ -239,7 +243,7 @@ def main(argv: list[str] | None = None) -> None:
                   f"voz: {'natural (OpenAI Realtime) + ' if s.openai_api_key else ''}local ({'Whisper' if speech.stt_available else 'navegador'}) · "
                   f"{'bip.local anunciado' if ctx.mdns else ('mDNS: ' + escape(adv.error or 'desligado') if adv else 'mDNS desligado')}"
                   f"{' · ' + escape(voice_id_msg) if voice_id_msg else ''}"
-                  f"{' · ' + escape(face_msg) if face_msg else ''}[/]")
+                  f"{' · ' + escape(face_msg) if face_msg else ''} · {escape(touch_msg)}[/]")
     if certs:
         console.print("  [dim]primeira vez num iPhone/iPad? no app, toque em “Ativar” (instala o certificado da casa e libera o microfone)[/]")
     console.print()

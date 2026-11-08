@@ -6,7 +6,7 @@ from brain.profile import Profile
 
 EXPRESSIONS = frozenset({
     "neutro", "feliz", "carinhoso", "curioso", "triste", "sono",
-    "pensativo", "ouvindo", "confuso", "envergonhado",
+    "pensativo", "ouvindo", "confuso", "envergonhado", "alerta",
 })
 
 
@@ -25,7 +25,11 @@ def acting_mode(profile: Profile) -> str:
 
 
 def visual_expression(emotion: str, profile: Profile) -> str:
-    """Limita exageros e nunca transforma irritação ou ironia em um rosto hostil."""
+    """Limita exageros e nunca transforma irritação ou ironia em um rosto hostil.
+
+    "alerta" (vermelho) não é uma emoção do modelo: só o alarme do toque no metal a usa, e ela passa como está."""
+    if emotion == "alerta":
+        return "alerta"
     if emotion == "irritado":
         return "pensativo"
     if emotion == "ironico":

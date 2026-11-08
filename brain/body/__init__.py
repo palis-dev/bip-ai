@@ -7,8 +7,9 @@ from .drivers import BodyDriver, SerialBodyDriver, SimBodyDriver, TcpBodyDriver,
 from .face import FaceLink, build_face
 from .poses import EMOTION_POSES, GESTURES, NEUTRAL, REACTIONS
 from .protocol import JOINT_ORDER, JOINTS, make
+from .touch import TouchLink, build_touch
 
 __all__ = [
     "Body", "BodyDriver", "EMOTION_POSES", "FaceLink", "GESTURES", "JOINTS", "JOINT_ORDER", "NEUTRAL", "REACTIONS", "SerialBodyDriver", "ServoController",
-    "SimBodyDriver", "TcpBodyDriver", "build_body_driver", "build_face", "gestures_from_text", "make", "plan_reply", "split_stage_directions",
+    "SimBodyDriver", "TcpBodyDriver", "TouchLink", "build_body_driver", "build_face", "build_touch", "gestures_from_text", "make", "plan_reply", "split_stage_directions",
 ]

@@ -30,6 +30,9 @@ EMOTION_POSES: dict[str, dict[str, float]] = {
     "confuso": {"head_roll": 18, "head_pitch": -2, "l_shoulder": 142, "l_shoulder_fwd": 30, "l_elbow": 110, "r_shoulder": 28, "r_elbow": 30, "ears": 20},
     "envergonhado": {"head_pitch": 14, "head_yaw": -18, "torso_yaw": -8, "l_shoulder": 28, "r_shoulder": 28, "l_shoulder_fwd": 70, "r_shoulder_fwd": 70, "l_elbow": 110, "r_elbow": 110, "ears": -10},
     "ouvindo": {"head_roll": 6, "head_pitch": -3, "torso_pitch": 5, "ears": 15},
+    # alarme (alguém segurando a porta/cerca): cabeça erguida, orelhas em pé, braços prontos — vigia, não bravo
+    "alerta": {"head_pitch": -12, "torso_pitch": -6, "ears": 38, "l_shoulder": 34, "r_shoulder": 34, "l_shoulder_fwd": 25, "r_shoulder_fwd": 25,
+               "l_elbow": 48, "r_elbow": 48},
 }
 
 # gestos: lista de keyframes {"t": ms, "joints": {...}} (alvos absolutos) + release_ms
