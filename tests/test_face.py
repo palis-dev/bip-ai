@@ -108,6 +108,16 @@ def test_sends_only_changes_and_reconnects_with_state():
         face.mode("thinking")
         assert _wait(lambda: face.connected and boards[-1].cmds("face"))
         assert boards[-1].cmds("face")[-1]["expr"] == "curioso" and boards[-1].cmds("mode")[-1]["mode"] == "thinking"
+        # as nuvens do alarme de gás: só quando muda, e voltam sozinhas depois de reconectar
+        face.fx("gas", True)
+        face.fx("gas", True)
+        assert boards[-1].cmds("fx") == [{"cmd": "fx", "name": "gas", "on": True}]
+        boards.append(FakeBoard())
+        boards[-2].close()
+        assert _wait(lambda: face.connected and boards[-1].cmds("fx"))
+        assert boards[-1].cmds("fx")[-1] == {"cmd": "fx", "name": "gas", "on": True}
+        face.fx("gas", False)
+        assert boards[-1].cmds("fx")[-1]["on"] is False
         assert [e["ev"] for e in face.events()][-2:] == ["desconectado", "conectado"]
     finally:
         face.close()
@@ -194,3 +204,50 @@ def test_the_mouth_gets_the_words_it_will_say():
         assert board.cmds("say")[-1] == {"cmd": "say", "text": "oi, tudo bem com voce?"}  # sem a indicação de cena
     finally:
         body.close()
+
+
+def test_probe_marks_the_port_it_is_looking_at():
+    board = FakeBoard(fw="bip-body/0.1")  # não é o rosto: a sonda dura o tempo todo do hello
+    seen = []
+
+    def opener(port, baud):
+        seen.append(face.probing)
+        return board
+
+    face = FaceLink("auto", opener=opener, ports=lambda: ["/dev/cu.usbmodem1"], hello_timeout_s=0.4, start=False)
+    assert face.probing is None
+    probe = threading.Thread(target=face._probe, args=("/dev/cu.usbmodem1",))  # noqa: SLF001
+    probe.start()
+    assert _wait(lambda: face.probing == "/dev/cu.usbmodem1")  # quem quer a porta sabe que ela está aberta agora
+    probe.join(3.0)
+    assert face.probing is None and "/dev/cu.usbmodem1" in face.rejected_ports()
+    assert seen == ["/dev/cu.usbmodem1"] and board.closed  # já estava marcada quando a porta foi aberta
+    ok = FaceLink("/dev/x", opener=lambda p, b: FakeBoard(), hello_timeout_s=0.4, start=False)
+    ser, hello = ok._probe("/dev/x")  # noqa: SLF001
+    assert ser is not None and hello["fw"] == "bip-face/1.0" and ok.probing is None  # solta também quando acha o rosto
+
+    def broken(port, baud):
+        raise OSError("porta ocupada")
+
+    bad = FaceLink("auto", opener=broken, start=False)
+    assert bad._probe("/dev/y") == (None, None) and bad.probing is None  # noqa: SLF001
+
+
+def test_a_port_in_exclude_is_neither_opened_nor_rejected():
+    boards = {"/dev/cu.usbmodem1": FakeBoard(fw="bip-body/0.1"), "/dev/cu.usbmodem2": FakeBoard()}
+    opened = []
+
+    def opener(port, baud):
+        opened.append(port)
+        if port == "/dev/cu.usbmodem1":
+            face.exclude.add("/dev/cu.usbmodem2")  # alguém reserva a porta seguinte enquanto o rosto olha esta
+        return boards[port]
+
+    face = FaceLink("auto", opener=opener, ports=lambda: sorted(boards), hello_timeout_s=0.3, start=False)
+    assert face._candidates() == ["/dev/cu.usbmodem1", "/dev/cu.usbmodem2"]  # noqa: SLF001 - a lista já estava na mão
+    assert face._connect() is False  # noqa: SLF001
+    assert opened == ["/dev/cu.usbmodem1"] and not boards["/dev/cu.usbmodem2"].closed  # a reservada nem foi aberta
+    assert face.rejected_ports() == {"/dev/cu.usbmodem1"} and face.probing is None  # nem rejeitada: devolvida, é olhada de novo
+    face.exclude.discard("/dev/cu.usbmodem2")
+    assert face._connect() is True and face.port == "/dev/cu.usbmodem2"  # noqa: SLF001
+    face.close()

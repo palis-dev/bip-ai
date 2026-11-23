@@ -1,4 +1,4 @@
-/* Painel do robô — SPA sem build. Páginas: Início · Personalidade · Cérebro · Família · Sentimentos · Evolução · Código. */
+/* Painel do robô — SPA sem build. Páginas: Início · Personalidade · Cérebro · Família · Sentimentos · Evolução · Código · Ferramentas · Placas · Câmeras. */
 (() => {
   "use strict";
 
@@ -31,7 +31,7 @@
     const r = await fetch(path, init);
     let data = null;
     try { data = await r.json(); } catch { data = null; }
-    if (!r.ok) throw new Error((data && (data.detail || data.error)) || `${r.status} ${r.statusText}`);
+    if (!r.ok) throw Object.assign(new Error((data && (data.detail || data.error)) || `${r.status} ${r.statusText}`), { status: r.status, code: (data && data.code) || "", fix: (data && data.fix) || "" });
     return data;
   }
 
@@ -82,7 +82,7 @@
   $("#scrim").onclick = () => { drawer.close(); modal.close(); };
   const modal = {
     open(nodes) { $("#modal-box").replaceChildren(...[nodes].flat().filter(Boolean)); $("#modal").classList.add("open"); },
-    close() { $("#modal").classList.remove("open"); },
+    close() { $("#modal").classList.remove("open"); $("#modal-box").querySelectorAll("input[type=password]").forEach((i) => { i.value = ""; }); },  // senha não fica no DOM
   };
   $("#modal").addEventListener("click", (e) => { if (e.target.id === "modal") modal.close(); });
 
@@ -126,7 +126,7 @@
     es.onopen = () => { $("#live-dot").className = "dot on"; $("#live-text").textContent = "ao vivo"; };
     es.onerror = () => { $("#live-dot").className = "dot off"; $("#live-text").textContent = "reconectando…"; };
     const handle = (kind) => (e) => { let ev; try { ev = JSON.parse(e.data); } catch { return; } onEvent(kind, ev.data, ev); };
-    for (const k of ["reply", "transcript", "presence", "affect", "memory", "parental", "profile", "speaker", "emotion", "evolution", "scene", "body", "loop", "selfcode", "tools", "error"]) es.addEventListener(k, handle(k));
+    for (const k of ["reply", "transcript", "presence", "affect", "memory", "parental", "profile", "speaker", "emotion", "evolution", "scene", "body", "loop", "selfcode", "tools", "placas", "casa3d", "modelos", "error"]) es.addEventListener(k, handle(k));
   }
   function onEvent(kind, data) {
     if (kind === "reply") { S.feed.push({ role: "user", text: data.user, who: data.speaker }); S.feed.push({ role: "robot", text: data.text, emotion: data.emotion, route: data.route }); }
@@ -176,8 +176,12 @@
     $("#count-children").textContent = st.counts && st.counts.children ? st.counts.children : "";
     $("#count-pending").textContent = st.evolution && st.evolution.pending ? st.evolution.pending : "";
     $("#count-code").textContent = st.selfcode && st.selfcode.review ? st.selfcode.review : "";
+    const countBoards = $("#count-boards"); if (countBoards) countBoards.textContent = st.boards && st.boards.total ? `${st.boards.online || 0}/${st.boards.total}` : "";
+    const countCams = $("#count-cameras"); if (countCams) countCams.textContent = st.cameras && st.cameras.total ? st.cameras.total : "";
+    const countMesh = $("#count-malha"); if (countMesh) countMesh.textContent = st.mesh && st.mesh.connected ? (st.mesh.heard_1h || "") : "";
+    const countMaps = $("#count-casa3d"); if (countMaps) countMaps.textContent = st.casa3d && st.casa3d.running ? "analisando" : "";
     $("#brand-name").textContent = st.robot;
-    $("#foot-models").textContent = `${st.local_model} · ${st.embed_model} · roteador ${st.router}${st.cloud && st.cloud.available ? ` · nuvem ${st.cloud.model}` : ""}`;
+    $("#foot-models").textContent = `${st.local_model} · ${st.embed_model} · roteador ${st.router}${st.remote ? ` · remoto ${st.remote.model} (${st.remote.state})` : ""}${st.cloud && st.cloud.available ? ` · nuvem ${st.cloud.model}` : ""}`;
     document.title = `${st.robot} · painel`;
   }
   async function refreshState() {
@@ -262,7 +266,9 @@
   }
   function switchEl(on, onChange, title = "") {
     const sw = el("button", { class: `switch ${on ? "on" : ""}`, title, type: "button" });
-    sw.onclick = async () => { const next = !sw.classList.contains("on"); sw.classList.toggle("on", next); try { await onChange(next); } catch (e) { sw.classList.toggle("on", !next); toast(e.message, "err"); } };
+    const mark = (v) => { sw.classList.toggle("on", v); sw.setAttribute("aria-checked", v ? "true" : "false"); };  // estado legível para leitor de tela
+    sw.setAttribute("role", "switch"); if (title) sw.setAttribute("aria-label", title); mark(!!on);
+    sw.onclick = async () => { const next = !sw.classList.contains("on"); mark(next); try { await onChange(next); } catch (e) { mark(!next); toast(e.message, "err"); } };
     return sw;
   }
   function corridorBar(key, value, anchor, [lo, hi]) {
@@ -652,8 +658,13 @@
   }
 
   // ------------------------------------------------------------------ roteamento
-  const PAGES = { inicio: pageInicio, personalidade: pagePersonalidade, cerebro: pageCerebro, familia: pageFamilia, sentimento: pageSentimento, evolucao: pageEvolucao, codigo: pageCodigo, ferramentas: pageFerramentas };
-  const TITLES = { inicio: ["Início", "o que o robô está vivendo agora"], personalidade: ["Personalidade", "voz, humanidade, personalidade e inteligência — aplicados de verdade ao cérebro"], cerebro: ["Cérebro", "tudo que ele aprendeu: pessoas, fatos e histórias — busque e edite por voz"], familia: ["Família", "modo parental: crianças da casa, restrições e acompanhamento do desenvolvimento"], sentimento: ["Sentimentos", "o que ele percebe em quem fala — e o que ele mesmo sente, por pessoa"], evolucao: ["Evolução", "ele olha para si mesmo, propõe e aplica mudanças no próprio jeito — com limites seus"], codigo: ["Código", "ele propõe mudanças no próprio software — você revisa o diff, aprova, e ele reinicia aplicando"], ferramentas: ["Ferramentas", "o que o Bip pode fazer no mundo — internet, lembretes, listas, telas da casa, desenhar — e quem pode pedir cada coisa"] };
+  const PAGES = { inicio: pageInicio, personalidade: pagePersonalidade, cerebro: pageCerebro, familia: pageFamilia, sentimento: pageSentimento, evolucao: pageEvolucao, codigo: pageCodigo, ferramentas: pageFerramentas, placas: pagePlacas, cameras: pageCameras, malha: pageMalha, casa3d: pageCasa3d };
+  const TITLES = { inicio: ["Início", "o que o robô está vivendo agora"], personalidade: ["Personalidade", "voz, humanidade, personalidade e inteligência — aplicados de verdade ao cérebro"], cerebro: ["Cérebro", "tudo que ele aprendeu: pessoas, fatos e histórias — busque e edite por voz"], familia: ["Família", "modo parental: crianças da casa, restrições e acompanhamento do desenvolvimento"], sentimento: ["Sentimentos", "o que ele percebe em quem fala — e o que ele mesmo sente, por pessoa"], evolucao: ["Evolução", "ele olha para si mesmo, propõe e aplica mudanças no próprio jeito — com limites seus"], codigo: ["Código", "ele propõe mudanças no próprio software — você revisa o diff, aprova, e ele reinicia aplicando"], ferramentas: ["Ferramentas", "o que o Bip pode fazer no mundo — internet, lembretes, listas, telas da casa, desenhar — e quem pode pedir cada coisa"], placas: ["Placas", "os ESP e sensores da casa — ligue na USB, dê nome e função, e veja quem está online"], cameras: ["Câmeras", "as câmeras de segurança da casa — por onde o Bip vê cada cômodo"], malha: ["Malha", "o rádio LoRa do Bip (Meshtastic): quem anda pela malha, conversa com a família sem internet e o rosto no OLED da placa"], casa3d: ["Casa 3D", "a planta da casa em 3D, montada a partir de um vídeo narrado — passeie por ela e arrume os móveis"] };
+  // Casa 3D: a tela mora em /static/casa3d/page.js (módulo à parte, com o three.js); daqui vai só a ponte para os utilitários do painel
+  async function pageCasa3d(root, arg) {
+    const mod = await import("/static/casa3d/page.js");
+    return mod.default(root, arg, { el, api, toast, modal, drawer, confirmBox, debounce, esc, fmtTime, S, ICON, $, $$ });
+  }
   // ================================================================== FERRAMENTAS
   async function pageFerramentas(root) {
     let d;
@@ -696,6 +707,801 @@
     S.refreshers.add(debounce((kind) => { if (kind === "tools") reload(); }, 500));
   }
 
+  // ================================================================== CÂMERAS (as câmeras de segurança da casa)
+  const CAM_STATE = { online: ["online", "good"], offline: ["offline", "mute"], chave: ["chave recusada", "crit"] };
+  const CAM = { gen: 0, shots: new Map() };  // gen: só a visita mais recente à página segue viva; shots: id → URL da última imagem vista
+
+  async function pageCameras(root) {
+    const gen = ++CAM.gen;
+    const alive = () => gen === CAM.gen && S.page === "cameras";
+    let d = null, loadErr = null, loading = false, sig = "", scanning = false;
+    const opening = new Set();
+    const mainCard = el("div", { class: "card" }), addCard = el("div", { class: "card" }), offCard = el("div", { class: "card" });
+    const grid = el("div", { class: "pl-grid" }, mainCard, el("div", { class: "pl-side" }, addCard));
+    const btn = (label, fn, cls = "", extra = {}) => el("button", { class: `btn ${cls}`, type: "button", onclick: fn, ...extra }, label);
+    const field = (label, input, hint) => el("label", { class: "field" }, el("span", { class: "lab" }, label), input, hint ? el("span", { class: "small muted" }, hint) : null);
+    const notice = (cls, ...kids) => el("div", { class: `notice ${cls}` }, el("span", { html: cls === "good" ? ICON.check : cls === "info" ? ICON.info : ICON.warn }), el("div", { class: "pre-wrap" }, ...kids));
+    const q = (s) => `«${s}»`;
+    const put = (node, ...kids) => node.replaceChildren(...kids.flat().filter((k) => k !== null && k !== undefined && k !== false));  // replaceChildren(null) escreveria "null" na tela
+
+    const apply = (nd) => { d = nd || {}; loadErr = null; render(); };
+    const load = async () => {
+      if (!alive() || loading) return;
+      loading = true;
+      try { const nd = await api("/api/cameras"); if (alive()) apply(nd); }
+      catch (e) { if (alive()) { loadErr = e; if (e.status) d = null; render(true); } }
+      finally { loading = false; }
+    };
+
+    // ---- ver agora (é também o teste da chave e do endereço)
+    const openShot = async (c) => {
+      if (opening.has(c.id)) return;
+      opening.add(c.id); render(true);
+      try {
+        const r = await fetch(`/api/cameras/${encodeURIComponent(c.id)}/foto.jpg`, { cache: "no-store" });
+        if (!r.ok) { let j = null; try { j = await r.json(); } catch { j = null; } throw new Error((j && j.detail) || `${r.status} ${r.statusText}`); }
+        const url = URL.createObjectURL(await r.blob());
+        const old = CAM.shots.get(c.id); if (old) URL.revokeObjectURL(old.url);
+        CAM.shots.set(c.id, { url, at: Date.now() / 1000 });
+      } catch (e) { toast(e.message, "err"); }
+      opening.delete(c.id);
+      if (alive()) { render(true); load(); }
+    };
+    const closeShot = (c) => { const s = CAM.shots.get(c.id); if (s) URL.revokeObjectURL(s.url); CAM.shots.delete(c.id); render(true); };
+
+    // ---- adicionar / editar
+    const camModal = (cam, preset) => {
+      const editing = !!cam; const v = cam || preset || {};
+      const brand = el("select", { class: "input" }, ...((d && d.brands) || [{ key: "intelbras", label: "Intelbras (Mibo)" }]).map((b) => el("option", { value: b.key, selected: b.key === (v.brand || "intelbras") }, b.label)));
+      const name = el("input", { class: "input", value: v.name || "", maxlength: 40, placeholder: "ex.: Câmera da sala" });
+      const room = el("input", { class: "input", value: v.room || "", maxlength: 32, placeholder: "ex.: sala" });
+      const host = el("input", { class: "input mono", value: v.host || "", maxlength: 63, placeholder: "ex.: JZVL00000000X", autocapitalize: "characters", spellcheck: "false" });
+      const user = el("input", { class: "input", value: v.user || "admin", maxlength: 32, autocapitalize: "none", spellcheck: "false" });
+      const pass = el("input", { class: "input", type: "password", maxlength: 64, autocomplete: "new-password", placeholder: editing ? "em branco = fica a que está" : "a da etiqueta embaixo da câmera" });
+      const msg = el("div", {});
+      const foot = el("div", { class: "row", style: { justifyContent: "flex-end" } });
+      let busy = false;
+      const paintFoot = (retry) => put(foot, btn("Cancelar", modal.close, "ghost", { disabled: busy }),
+        retry ? btn("Salvar sem testar", () => save(false), "", { disabled: busy }) : null,
+        btn(busy ? "testando a câmera…" : "Salvar", () => save(true), "primary", { disabled: busy }));
+      const save = async (test) => {
+        if (busy) return;
+        const body = { name: name.value.trim(), room: room.value.trim(), host: host.value.trim(), user: user.value.trim() || "admin", test };
+        if (!body.name) { toast("dê um nome para a câmera", "err"); name.focus(); return; }
+        if (!body.host) { toast("falta o endereço: o NS da etiqueta ou o IP", "err"); host.focus(); return; }
+        if (!editing) { body.brand = brand.value; if (!pass.value) { toast("falta a chave de acesso", "err"); pass.focus(); return; } }
+        if (pass.value) body.password = pass.value;
+        busy = true; msg.replaceChildren(); paintFoot(false);
+        try {
+          const out = await api(editing ? `/api/cameras/${encodeURIComponent(cam.id)}` : "/api/cameras", { method: editing ? "PUT" : "POST", body });
+          modal.close(); toast(editing ? "salvo" : "câmera adicionada", "ok");
+          if (alive()) apply(out);
+        } catch (e) {
+          busy = false;
+          msg.replaceChildren(notice("crit", el("div", {}, e.message), e.fix ? el("div", { class: "pl-fix" }, e.fix) : null));
+          paintFoot(e.code === "sem_resposta");
+          if (e.code === "chave") { pass.value = ""; pass.focus(); }
+        }
+      };
+      for (const i of [name, room, host, user, pass]) i.onkeydown = (e) => { if (e.key === "Enter") save(true); };
+      paintFoot(false);
+      modal.open([el("h3", {}, editing ? "Editar câmera" : "Adicionar câmera"),
+        field("Marca", brand, "por enquanto, só Intelbras (linha Mibo: iM3, iM4, iM5, iM7, iME 360)"),
+        el("div", { class: "grid cols-2" }, field("Nome", name), field("Cômodo", room)),
+        field("Endereço", host, "o NS da etiqueta embaixo da câmera (o Bip a encontra na rede mesmo se o IP mudar) ou o IP"),
+        el("div", { class: "grid cols-2" }, field("Usuário", user), field("Chave de acesso", pass)),
+        el("div", { class: "small muted" }, editing ? "Mudou o endereço, o usuário ou a chave? O Bip tira uma foto de teste antes de salvar." : "Ao salvar, o Bip tira uma foto de teste. A chave fica só neste notebook."),
+        msg, foot]);
+      setTimeout(() => (editing || v.host ? name : host).focus(), 50);
+    };
+    const removeCam = (c) => confirmBox("Remover a câmera?", `O Bip deixa de olhar por ${q(c.name)}. Nada muda na câmera, e você pode adicioná-la de novo quando quiser.`, async () => {
+      try { const out = await api(`/api/cameras/${encodeURIComponent(c.id)}`, { method: "DELETE" }); closeShot(c); toast("câmera removida", "ok"); if (alive()) apply(out); } catch (e) { toast(e.message, "err"); load(); }
+    }, "Remover");
+    const scan = async () => {
+      if (scanning) return;
+      scanning = true; render(true);
+      try { const out = await api("/api/cameras/scan", { method: "POST" }); if (alive()) { scanning = false; apply(out); } } catch (e) { toast(e.message, "err"); }
+      scanning = false; if (alive()) render(true);
+    };
+
+    // ---- desenho
+    const camItem = (c) => {
+      const shot = CAM.shots.get(c.id); const busy = opening.has(c.id);
+      const where = [c.ip, c.serial ? `NS ${c.serial}` : (c.host && c.host !== c.ip ? c.host : null)].filter(Boolean).join(" · ");
+      return el("div", { class: `item ${c.online ? "" : "pl-off"}` },
+        el("div", { style: { minWidth: 0 } },
+          el("div", { class: "text pl-name" }, el("span", { class: `dot ${c.state === "online" ? "on" : c.state === "chave" ? "off" : ""}` }), el("b", {}, c.name), badge(CAM_STATE, c.state)),
+          el("div", { class: "meta" }, el("span", { class: "tag" }, c.model || c.brand_label || c.brand), c.room ? el("span", { class: "tag lay-life" }, c.room) : el("span", { class: "tag" }, "sem cômodo"),
+            where ? el("span", { class: "mono" }, where) : null, c.last_ok ? el("span", {}, `imagem ${ago(c.last_ok)}`) : null),
+          c.state === "chave" ? el("div", { class: "small cam-err" }, `A câmera recusou a chave. Corrija em editar${c.blocked_s ? ` (o Bip volta a tentar em ${Math.ceil(c.blocked_s / 60)} min, para não travar a conta dela)` : ""}.`)
+            : c.last_error ? el("div", { class: "small cam-err" }, c.last_error) : null,
+          shot ? el("div", { class: "cam-shot" }, el("img", { src: shot.url, alt: `imagem de ${c.name}` }),
+            el("div", { class: "row between small muted" }, el("span", {}, `tirada às ${new Date(shot.at * 1000).toLocaleTimeString("pt-BR")}`), btn("fechar", () => closeShot(c), "sm ghost"))) : null),
+        el("div", { class: "actions" }, btn(busy ? "abrindo…" : shot ? "Atualizar" : "Ver agora", () => openShot(c), "sm", { disabled: busy }),
+          btn("", () => camModal(c), "sm ghost icon", { title: "editar nome, cômodo, endereço e chave", html: ICON.edit }), btn("", () => removeCam(c), "sm ghost icon", { title: "remover", html: ICON.trash })));
+    };
+    const foundLine = (f) => el("div", { class: "cam-found" },
+      el("div", { class: "pl-line" }, el("span", { class: "dot on" }), el("b", {}, f.model || "câmera"), el("span", { class: "mono muted" }, `NS ${f.serial}`), el("span", { class: "muted small" }, f.ip)),
+      btn("Adicionar", () => camModal(null, { host: f.serial, brand: "intelbras" }), "sm primary"));
+    const render = (force) => {
+      if (!alive()) return;
+      if (!d) {
+        put(offCard, el("h3", {}, "Câmeras"), loadErr && loadErr.status === 409 ? notice("warn", el("div", {}, loadErr.message), loadErr.fix ? el("div", { class: "pl-fix" }, loadErr.fix) : null)
+          : el("div", { class: "empty" }, loadErr ? (loadErr.status ? loadErr.message : "sem resposta do Bip — ele está rodando?") : "carregando…"));
+        if (offCard.parentNode !== root) root.replaceChildren(offCard);
+        sig = ""; return;
+      }
+      const now = JSON.stringify([d.cameras, d.found, !!loadErr]);
+      if (!force && now === sig && grid.isConnected) return;  // a tela recarrega sozinha: só redesenha quando algo mudou (não pisca nem engole cliques)
+      sig = now;
+      const cams = d.cameras || [], found = d.found || [];
+      put(mainCard, 
+        el("div", { class: "row between" }, el("h3", {}, `Suas câmeras (${cams.length})`), cams.length ? el("span", { class: "hint" }, `${cams.filter((c) => c.online).length} online`) : null),
+        loadErr ? notice("warn", "sem resposta do Bip agora — mostrando o último estado") : null,
+        cams.length ? el("div", { class: "list" }, ...cams.map(camItem)) : el("div", { class: "empty" }, "nenhuma câmera ainda — adicione uma ao lado"),
+        cams.length ? el("div", { class: "hint", style: { marginTop: "12px" } }, "Com a câmera aqui, é só pedir: “Bip, tem alguém na sala?”, “mostra a câmera da sala”, “vira a câmera para a esquerda”.") : null);
+      put(addCard, el("h3", {}, "Adicionar câmera"),
+        el("p", { class: "muted small", style: { margin: ".3em 0 10px" } }, "Ligue a câmera na tomada e ponha no Wi‑Fi de casa pelo app Mibo. Ela aparece aqui sozinha; você só informa a chave de acesso da etiqueta."),
+        el("h4", { class: "pl-sub", style: { marginTop: "4px" } }, `Na rede, sem cadastro (${found.length})`),
+        found.length ? el("div", { class: "pl-lines" }, ...found.map(foundLine)) : el("div", { class: "small muted" }, scanning ? "procurando…" : "nenhuma câmera nova respondendo agora"),
+        el("div", { class: "row", style: { marginTop: "14px" } }, btn(scanning ? "procurando…" : "Procurar na rede", scan, "", { disabled: scanning }), btn("Adicionar pelo NS ou IP", () => camModal(null, null), "ghost")));
+      if (grid.parentNode !== root) root.replaceChildren(grid);
+    };
+
+    render();
+    await load();
+    const timer = setInterval(() => { if (!alive()) { clearInterval(timer); return; } if (!document.hidden && !$("#modal").classList.contains("open")) load(); }, 5000);
+  }
+
+  // ================================================================== MALHA (o rádio LoRa: Heltec com Meshtastic)
+  const MESH = { gen: 0 };
+  const MESH_STATE = { "na fila": ["na fila", "mute"], enviada: ["enviada", "run"], transmitida: ["transmitida", "good"], "a caminho": ["a caminho", "run"], entregue: ["entregue ✓", "good"], "sem resposta": ["sem resposta", "warn"] };
+  async function pageMalha(root) {
+    const gen = ++MESH.gen;
+    const alive = () => gen === MESH.gen && S.page === "malha";
+    let d = null, loadErr = null, loading = false, sig = "";
+    const mainCard = el("div", { class: "card" }), msgCard = el("div", { class: "card" }), ownCard = el("div", { class: "card" }), optCard = el("div", { class: "card" }), testCard = el("div", { class: "card" }), offCard = el("div", { class: "card" });
+    const grid = el("div", { class: "pl-grid" }, el("div", { class: "pl-main" }, mainCard, msgCard), el("div", { class: "pl-side" }, ownCard, optCard, testCard));
+    const btn = (label, fn, cls = "", extra = {}) => el("button", { class: `btn ${cls}`, type: "button", onclick: fn, ...extra }, label);
+    const put = (node, ...kids) => node.replaceChildren(...kids.flat().filter((k) => k !== null && k !== undefined && k !== false));
+    const notice = (cls, ...kids) => el("div", { class: `notice ${cls}` }, el("span", { html: cls === "good" ? ICON.check : ICON.warn }), el("div", { class: "pre-wrap" }, ...kids));
+    const via = (n) => n.mqtt ? "internet" : n.hops === 0 ? "direto" : n.hops == null ? "rádio" : `${n.hops} salto${n.hops === 1 ? "" : "s"}`;
+    const km = (v) => v == null ? "" : v < 1 ? `${Math.round(v * 1000)} m` : `${String(v.toFixed(1)).replace(".", ",")} km`;
+    const load = async () => {
+      if (!alive() || loading) return;
+      loading = true;
+      try { const nd = await api("/api/malha"); if (alive()) { d = nd; loadErr = null; render(); } } catch (e) { if (alive()) { loadErr = e; render(true); } }
+      finally { loading = false; }
+    };
+    const save = async (changes) => { const nd = await api("/api/malha/config", { method: "PUT", body: { ...d.prefs, ...changes } }); d = nd; render(true); toast("salvo", "ok"); };
+
+    // ---- mandar
+    const text = el("input", { class: "input", maxlength: 190, placeholder: "mensagem (até ~190 letras)" });
+    const dest = el("select", { class: "input" });
+    let destWanted = "";  // o destino que a pessoa escolheu (a lista de nós muda a cada atualização)
+    dest.onchange = () => { destWanted = dest.value; };
+    const send = async () => {
+      const v = text.value.trim(); if (!v) { text.focus(); return; }
+      if (destWanted && dest.value !== destWanted) { toast("o destino escolhido sumiu da lista; escolha de novo", "err"); return; }
+      try { await api("/api/malha/enviar", { body: { texto: v, para: destWanted || null } }); text.value = ""; toast(destWanted ? "na fila do rádio" : "na fila do canal", "ok"); load(); } catch (e) { toast(e.message, "err"); }
+    };
+    text.onkeydown = (e) => { if (e.key === "Enter") send(); };
+    const sendBtn = btn("Mandar", send, "primary");
+    const composer = el("div", { class: "row", style: { marginTop: "12px", gap: "8px" } }, el("div", { style: { flex: "1 1 220px" } }, text), el("div", { style: { flex: "0 1 220px" } }, dest), sendBtn);
+
+    // ---- testar a conversa sem um segundo rádio
+    const simIn = el("input", { class: "input", maxlength: 190, placeholder: "ex.: status · tem gás? · quem está em casa?" });
+    const simOut = el("div", { class: "small", style: { marginTop: "8px" } });
+    const simulate = async () => {
+      const v = simIn.value.trim(); if (!v) { simIn.focus(); return; }
+      simOut.replaceChildren(el("span", { class: "muted" }, "pensando…"));
+      try { const r = await api("/api/malha/simular", { body: { texto: v } }); simOut.replaceChildren(...r.parts.map((p) => el("div", { class: "mesh-bubble" }, p)), el("div", { class: "muted" }, `(${r.source} · ${r.parts.length} mensagem${r.parts.length > 1 ? "s" : ""} de rádio)`)); }
+      catch (e) { simOut.replaceChildren(el("span", { class: "cam-err" }, e.message)); }
+    };
+    simIn.onkeydown = (e) => { if (e.key === "Enter") simulate(); };
+    const simRow = el("div", { class: "row", style: { gap: "8px" } }, el("div", { style: { flex: "1" } }, simIn), btn("Testar", simulate));
+    const demoBtn = btn("Mostrar o rosto no OLED", async () => { try { const r = await api("/api/malha/demo", { body: {} }); toast(r.detail, "ok"); } catch (e) { toast(e.message, "err"); } });
+    // a linha de mandar e a de testar são montadas uma vez só: redesenhar a cada atualização tiraria o foco de quem digita
+    const msgList = el("div", {}), msgCardBody = [el("h3", {}, "Mensagens"), msgList, composer,
+      el("div", { class: "hint", style: { marginTop: "8px" } }, "No canal, todo mundo ao alcance lê (a chave padrão do Meshtastic é pública). Mensagem direta vai cifrada com a chave do rádio de destino.")];
+    const testHead = el("p", { class: "small muted" });
+    const testCardBody = [el("h3", {}, "Testar"), el("div", { class: "row", style: { gap: "8px" } }, demoBtn),
+      el("h4", { class: "pl-sub" }, "Conversa pela malha, sem um segundo rádio"), testHead, simRow, simOut];
+
+    // ---- donos
+    const ownerModal = () => {
+      const id = el("input", { class: "input mono", maxlength: 9, placeholder: "!a1b2c3d4", spellcheck: "false", autocapitalize: "none" });
+      const name = el("input", { class: "input", maxlength: 40, placeholder: "ex.: Leonardo" });
+      const known = (d.nodes || []).filter((n) => !n.owner).slice(0, 30);
+      const pick = known.length ? el("select", { class: "input", onchange: (e) => { const n = known.find((x) => x.id === e.target.value); if (n) { id.value = n.id; if (!name.value) name.value = n.name; } } },
+        el("option", { value: "" }, "— escolher um nó que a placa ouviu —"), ...known.map((n) => el("option", { value: n.id }, `${n.name} (${n.id})`))) : null;
+      const ok = async () => {
+        try { await save({ owners: [...d.prefs.owners, { id: id.value.trim(), name: name.value.trim() }] }); modal.close(); } catch (e) { toast(e.message, "err"); }
+      };
+      modal.open([el("h3", {}, "Rádio de alguém da família"),
+        el("p", { class: "small muted" }, "O id é o !xxxxxxxx do rádio da pessoa (no app do Meshtastic: Configurações › Usuário, ou na lista de nós). Só esses rádios conversam com o Bip pela malha e recebem os avisos."),
+        pick ? el("label", { class: "field" }, el("span", { class: "lab" }, "Da lista da placa"), pick) : null,
+        el("div", { class: "grid cols-2" }, el("label", { class: "field" }, el("span", { class: "lab" }, "Id do rádio"), id), el("label", { class: "field" }, el("span", { class: "lab" }, "Quem usa"), name)),
+        el("div", { class: "row", style: { justifyContent: "flex-end" } }, btn("Cancelar", modal.close, "ghost"), btn("Salvar", ok, "primary"))]);
+      setTimeout(() => (pick || id).focus(), 50);
+    };
+    const removeOwner = (o) => confirmBox(`Tirar ${o.name}?`, `O rádio ${o.id} deixa de conversar com o Bip e de receber os avisos.`, async () => { try { await save({ owners: d.prefs.owners.filter((x) => x.id !== o.id) }); } catch (e) { toast(e.message, "err"); } }, "Tirar");
+
+    const toggle = (label, hint, on, fn) => el("div", { class: "tool-row" }, el("div", { class: "tmain" }, el("b", {}, label), hint ? el("small", { class: "muted" }, hint) : null), el("div", { class: "tctl" }, switchEl(on, fn)));
+    const inList = (key, v) => (d.prefs[key] || []).includes(v);
+    const setList = (key, v, on) => save({ [key]: on ? [...new Set([...(d.prefs[key] || []), v])] : (d.prefs[key] || []).filter((x) => x !== v) });
+
+    const bars = (by) => { const peak = Math.max(1, ...by); return el("div", { class: "mesh-bars", title: "pacotes ouvidos pelo rádio por hora do dia (24 h)" }, ...by.map((c, h) => el("div", { class: "mesh-bar", title: `${h}h: ${c}` }, el("i", { style: { height: `${Math.max(c ? 6 : 2, (c / peak) * 100)}%` } }), h % 6 === 0 ? el("span", {}, `${h}h`) : null))); };
+
+    const render = (force) => {
+      if (!alive()) return;
+      if (!d || d.off) {
+        put(offCard, el("h3", {}, "Malha LoRa"), d && d.off ? notice("warn", el("div", {}, d.detail), d.fix ? el("div", { class: "pl-fix" }, d.fix) : null)
+          : el("div", { class: "empty" }, loadErr ? "sem resposta do Bip — ele está rodando?" : "carregando…"));
+        if (offCard.parentNode !== root) root.replaceChildren(offCard);
+        sig = ""; return;
+      }
+      const now = JSON.stringify([d.status, d.nodes, d.messages, d.prefs, d.by_hour, !!loadErr]);
+      if (!force && now === sig && grid.isConnected) return;
+      sig = now;
+      const st = d.status, r = st.radio || {}, p = d.prefs;
+      const head = el("div", { class: "row between" }, el("h3", {}, "A placa"), el("span", { class: `badge ${st.connected ? "good" : st.paused_s ? "warn" : "mute"}` }, st.connected ? "conectada" : st.paused_s ? `pausada (${st.paused_s}s)` : "desconectada"));
+      put(mainCard, head,
+        st.connected ? el("div", { class: "meta", style: { margin: "4px 0 10px" } }, el("b", {}, st.name || "placa"), el("span", { class: "mono" }, st.id), el("span", { class: "tag" }, `${r.region || "?"} · ${r.preset || "?"}`),
+          r.tx === false ? el("span", { class: "tag warn" }, "transmissão desligada") : null,
+          r.wifi === undefined ? null : el("span", { class: `tag ${r.wifi ? "" : "warn"}`, title: "o microfone da placa (segurar o botão 2 s) manda a voz pelo Wi‑Fi: ./scripts/malha-wifi" }, r.wifi ? "Wi‑Fi ligado · ouvido pronto" : "Wi‑Fi desligado · sem ouvido"),
+          d.ear && d.ear.utterances ? el("span", { class: "muted small" }, `ouviu ${d.ear.utterances} fala${d.ear.utterances > 1 ? "s" : ""} pela placa (última ${ago(d.ear.last_at)})`) : null, el("span", { class: "tag" }, st.battery == null ? "sem bateria" : st.battery > 100 ? "no cabo" : `bateria ${st.battery}%`), el("span", { class: "muted mono small" }, st.port || ""))
+          : notice("info", el("div", {}, "Ligue a Heltec na USB do notebook: o Bip a encontra sozinho."), st.last_error ? el("div", { class: "pl-fix" }, st.last_error) : null),
+        r.region === "UNSET" ? notice("crit", "A placa está sem região: o rádio fica desligado. Escolha BR_902 no app do Meshtastic.") : null,
+        el("div", { class: "mesh-stats" },
+          el("div", { class: "stat" }, el("span", { class: "num" }, d.radio || 0), el("span", { class: "lbl" }, "nós pelo rádio (24 h)")),
+          el("div", { class: "stat" }, el("span", { class: "num" }, d.direct || 0), el("span", { class: "lbl" }, "direto")),
+          el("div", { class: "stat" }, el("span", { class: "num" }, d.relayed || 0), el("span", { class: "lbl" }, "por repetidora")),
+          el("div", { class: "stat" }, el("span", { class: "num" }, d.far ? km(d.far.km) : "—"), el("span", { class: "lbl" }, d.far ? `mais longe: ${d.far.name}` : "mais longe"))),
+        (d.by_hour || []).some(Boolean) ? bars(d.by_hour) : null,
+        el("h4", { class: "pl-sub" }, `Ouvidos nas últimas 24 h (${(d.nodes || []).length} · ${d.known} conhecidos)`),
+        (d.nodes || []).length ? el("div", { class: "list" }, ...d.nodes.slice(0, 40).map((n) => el("div", { class: `item ${n.mqtt ? "pl-off" : ""}` },
+          el("div", { style: { minWidth: 0 } }, el("div", { class: "text pl-name" }, el("span", { class: `dot ${n.hops === 0 && !n.mqtt ? "on" : ""}` }), el("b", {}, n.name), n.owner ? el("span", { class: "badge good" }, "família") : null),
+            el("div", { class: "meta" }, el("span", { class: "tag" }, via(n)), n.snr != null ? el("span", {}, `SNR ${n.snr > 0 ? "+" : ""}${n.snr.toFixed(1)} dB`) : null, n.km != null ? el("span", {}, km(n.km)) : null,
+              n.hw ? el("span", { class: "muted" }, n.hw) : null, el("span", { class: "mono muted" }, n.id), el("span", {}, ago(n.last))))))) 
+          : el("div", { class: "empty" }, "ninguém ouvido nas últimas 24 h — os nós se anunciam a cada poucas horas; deixe a placa numa janela alta, com a antena em pé"));
+
+      const opts = [el("option", { value: "" }, "o canal (todo mundo ao alcance)"), ...p.owners.map((o) => el("option", { value: o.id }, `${o.name} (direta)`)),
+        ...(d.nodes || []).filter((n) => !n.owner && !n.mqtt).slice(0, 20).map((n) => el("option", { value: n.id }, `${n.name} (direta)`))];
+      const hasWanted = !destWanted || [...opts].some((o) => o.value === destWanted);
+      if (!hasWanted) opts.push(el("option", { value: destWanted }, `${destWanted} (fora da lista)`));
+      dest.replaceChildren(...opts); dest.value = destWanted;
+      sendBtn.disabled = !st.connected;
+      demoBtn.disabled = !st.connected;
+      testHead.textContent = `Como se ${p.owners[0] ? p.owners[0].name : "o dono"} mandasse pelo rádio; a resposta aparece aqui e não sai pelo ar.`;
+      if (msgCard.firstChild !== msgCardBody[0]) msgCard.replaceChildren(...msgCardBody);
+      if (testCard.firstChild !== testCardBody[0]) testCard.replaceChildren(...testCardBody);
+      put(msgList,
+        (d.messages || []).length ? el("div", { class: "mesh-msgs" }, ...[...d.messages].reverse().slice(0, 30).map((m) => el("div", { class: `mesh-msg ${m.mine ? "mine" : ""}` },
+          el("div", { class: "small muted" }, m.mine ? `para ${m.to_name}${m.why ? " · " + m.why : ""}` : `${m.from_name}${m.dm ? " · direta" + (m.pki ? " 🔒" : "") : " · canal"}`, " · ", ago(m.ts),
+            m.mine && m.state ? el("span", { style: { marginLeft: "6px" } }, badge(MESH_STATE, m.state)) : null),
+          el("div", {}, m.text))))
+          : el("div", { class: "empty" }, "nenhuma mensagem desde que o Bip ligou"));
+
+      put(ownCard, el("div", { class: "row between" }, el("h3", {}, "Família com rádio"), btn("Adicionar", ownerModal, "sm")),
+        p.owners.length ? el("div", { class: "list" }, ...p.owners.map((o) => el("div", { class: "item" }, el("div", {}, el("b", {}, o.name), " ", el("span", { class: "mono muted" }, o.id)),
+          el("div", { class: "actions" }, btn("", () => removeOwner(o), "sm ghost icon", { title: "tirar", html: ICON.trash })))))
+          : el("div", { class: "small muted" }, "Ninguém ainda. Com o rádio de alguém aqui, a pessoa conversa com o Bip pela malha — “status”, “tem gás?”, ou qualquer pergunta — e pode receber os alarmes da casa, mesmo sem internet."));
+
+      put(optCard, el("h3", {}, "O que o Bip faz"),
+        el("p", { class: "small muted", style: { margin: ".2em 0 8px" } }, "Por padrão a malha só vai para a memória dele: ele sabe quem anda por ela, sem falar nada. O resto você liga aqui."),
+        el("div", { class: "list" },
+          toggle("Rosto no OLED da placa", "a tela da Heltec vira um segundo rosto do Bip: expressão, ouvindo/pensando, a frase que ele fala, o alarme", p.mirror_face, (v) => save({ mirror_face: v })),
+          toggle("Alarme de gás pelo rádio", "manda para a família com rádio", inList("radio_alerts", "gas"), (v) => setList("radio_alerts", "gas", v)),
+          toggle("Alarme do toque no metal pelo rádio", "alguém segurando a porta ou a cerca", inList("radio_alerts", "toque"), (v) => setList("radio_alerts", "toque", v)),
+          toggle("Falar dos nós novos", "“ouvi um nó novo na malha…”", inList("speak", "nos_novos"), (v) => setList("speak", "nos_novos", v)),
+          toggle("Falar das mensagens do canal", "avisa que chegou (sem ler)", inList("speak", "mensagens"), (v) => setList("speak", "mensagens", v)),
+          inList("speak", "mensagens") ? toggle("…e ler o texto", "vem de desconhecidos pelo rádio", inList("speak", "texto"), (v) => setList("speak", "texto", v)) : null,
+          toggle("Responder a quem não é da família", "uma frase fixa, uma vez por dia por rádio; nada da casa", p.reply_strangers, (v) => save({ reply_strangers: v })),
+          toggle("Exigir a chave do rádio (PKI)", "só vale como família a mensagem cifrada com a chave do próprio rádio — o id, qualquer um copia", p.require_pki, (v) => save({ require_pki: v }))));
+
+      if (grid.parentNode !== root) root.replaceChildren(grid);
+    };
+    render();
+    await load();
+    S.refreshers.add(debounce((kind) => { if (kind === "malha" && alive()) load(); }, 700));
+    const timer = setInterval(() => { if (!alive()) { clearInterval(timer); return; } if (!document.hidden && !$("#modal").classList.contains("open")) load(); }, 8000);
+  }
+
+  // ================================================================== PLACAS (ESP e sensores da casa)
+  const PL_GAS = { ok: ["ar normal", "good"], gas: ["GÁS", "crit"], aquecendo: ["aquecendo", "warn"], falha: ["sem leitura", "crit"] };
+  const PL_WIRED = { rosto: "rosto", toque: "toque no metal", servos: "servos" };
+  const PL_OWNER = { rosto: "é o rosto do Bip — não mexo nela", toque: "é a placa do toque — não mexo nela", servos: "é a placa dos servos — não mexo nela" };
+  const PL_REFUSED = { rosto: "Esta é a placa do rosto. Não gravo por cima dela.", toque: "Esta é a placa do toque. Não gravo por cima dela.", servos: "Esta é a placa dos servos. Não gravo por cima dela." };
+  const PL_STEPS = ["Identificar", "Nome e função", "Gravar e configurar", "Pronto"];
+  const PL_PHASE = { porta: "reservando a porta…", identificar: "ouvindo o que a placa fala…", chip: "lendo o chip…", gravar: "gravando o firmware (cerca de 1 min)…", acordar: "esperando a placa ligar…",
+    autoteste: "conferindo a assinatura da placa…", redes: "vendo as redes que a placa enxerga…", configurar: "mandando a rede pelo cabo…", wifi: "a placa está entrando no Wi‑Fi…", rede: "esperando o primeiro sinal pela rede…", pronto: "pronto" };
+  // só entram quando a tarefa veio sem mensagem; o normal é mostrar error + fix como o Bip mandou
+  const PL_FALLBACK = { senha: "A senha do Wi‑Fi não foi aceita. Confira em «Wi‑Fi das placas».", rede: "A placa não achou a rede. Elas só enxergam 2,4 GHz — confira o nome (maiúsculas contam).",
+    tempo: "A placa não conseguiu entrar no Wi‑Fi a tempo. Aproxime do roteador e tente de novo.", rede_invisivel: "A placa não está enxergando a rede guardada." };
+  const PL_NO_RETRY = new Set(["recusada", "usb_nativa", "porta_dono", "chip_sem_suporte", "flash_pequena", "outro_bip"]);
+  const PL_LVL = new Set(["info", "aviso", "erro", "ok"]);
+  const PL = { gen: 0, last: null };  // gen: só a visita mais recente à página segue viva (timer e respostas atrasadas); last: último pedido de instalação (sem segredo)
+
+  async function pagePlacas(root) {
+    const gen = ++PL.gen;
+    const alive = () => gen === PL.gen && S.page === "placas";
+    let d = null, loadErr = null, loading = false, again = false, polling = false, reqN = 0, appliedN = 0, curJob = null, first = true, ticks = 0, wiz = null, polledAt = 0, pollTimer = null;
+    const mainCard = el("div", { class: "card" }), usbCard = el("div", { class: "card" }), wifiCard = el("div", { class: "card" }), offCard = el("div", { class: "card" });
+    const radarHead = el("div", {}), radarDraw = el("div", { class: "rd-draw" }), radarList = el("div", { class: "rd-side" });
+    // a varredura fica fora do que é redesenhado a cada segundo: assim ela gira sem dar tranco
+    const radarCard = el("div", { class: "card rd-card", hidden: true }, radarHead,
+      el("div", { class: "rd-body" }, el("div", { class: "rd-scope" }, el("div", { class: "rd-sweep" }), radarDraw), radarList));
+    const grid = el("div", { class: "pl-grid" }, el("div", { class: "pl-main" }, radarCard, mainCard), el("div", { class: "pl-side" }, usbCard, wifiCard));
+    const wizBox = el("div", { class: "pl-wiz" });
+    let rd = null, rdLoading = false;
+
+    // ---- utilidades da página
+    const sigs = new WeakMap();
+    const paint = (node, ...kids) => {  // só troca o DOM quando o conteúdo mudou: a tela recarrega a cada poucos segundos e não pode piscar nem engolir cliques
+      const list = kids.flat(2).filter((k) => k !== null && k !== undefined && k !== false);
+      const sig = list.map((k) => (k instanceof Node ? k.outerHTML : String(k))).join("\n");
+      if (sigs.get(node) === sig) return false;
+      const act = document.activeElement; let at = null;  // a tela se redesenha sozinha: o foco do teclado não pode cair no nada
+      const alike = (tag, text, title) => Array.from(node.querySelectorAll(tag)).filter((x) => x.textContent === text && x.title === title);
+      if (act && act !== node && node.contains(act)) at = { tag: act.tagName, text: act.textContent, title: act.title, n: alike(act.tagName, act.textContent, act.title).indexOf(act) };
+      sigs.set(node, sig); node.replaceChildren(...list);
+      if (at) { const again = alike(at.tag, at.text, at.title)[Math.max(0, at.n)]; if (again && !again.disabled) again.focus({ preventScroll: true }); }
+      return true;
+    };
+    const q = (s) => `«${s}»`;
+    const shortId = (id) => { const s = String(id || ""); return s.length > 9 ? `${s.slice(0, 4)}…${s.slice(-4)}` : s || "?"; };
+    const signal = (rssi) => `sinal ${String(rssi).replace("-", "−")} dBm`;
+    const hex4 = (v) => (typeof v === "number" ? v.toString(16).toUpperCase().padStart(4, "0") : String(v));
+    const clock = (t) => { try { return new Date(t * 1000).toLocaleTimeString("pt-BR"); } catch { return ""; } };
+    const btn = (label, fn, cls = "", extra = {}) => el("button", { class: `btn ${cls}`, type: "button", onclick: fn, ...extra }, label);
+    const field = (label, input) => el("label", { class: "field" }, el("span", { class: "lab" }, label), input);
+    const notice = (cls, ...kids) => el("div", { class: `notice ${cls}` }, el("span", { html: cls === "good" ? ICON.check : cls === "info" ? ICON.info : ICON.warn }), el("div", { class: "pre-wrap" }, ...kids));
+    const errBlock = (msg, fix) => notice("crit", el("div", {}, msg || "não deu certo"), fix ? el("div", { class: "pl-fix" }, fix) : null);
+    const gasBadge = (estado) => (estado ? badge(PL_GAS, estado) : null);
+    const redesList = (redes) => (redes && redes.length
+      ? el("div", { class: "pl-lines" }, ...redes.map((r) => el("div", { class: "pl-line" }, el("b", {}, r.ssid), el("span", { class: "muted small" }, [r.rssi != null ? signal(r.rssi) : null, r.canal != null ? `canal ${r.canal}` : null].filter(Boolean).join(" · ")))))
+      : el("div", { class: "small muted" }, "a placa não enxergou rede nenhuma — aproxime do roteador"));
+
+    // ---- carga e acompanhamento da tarefa
+    const jobSig = (j) => (j ? [j.id, j.kind, j.port, j.status, j.phase, j.progress, (j.log || []).length, j.error_code, j.warning].join("|") : "");
+    const dropGone = () => {  // a porta saiu da USB: o que eu sabia dela (tarefa, pedido, identificação) não vale para a próxima placa
+      const ports = new Set(((d && d.usb) || []).map((u) => u.port)); const busy = curJob && curJob.status === "rodando" ? curJob.port : null;
+      if (PL.last && !ports.has(PL.last.port)) PL.last = null;
+      if (curJob && curJob.status !== "rodando" && !ports.has(curJob.port)) PL.gone = curJob.id;
+      if (wiz && wiz.port !== busy && !ports.has(wiz.port)) { wiz.last = null; wiz.probe = null; }
+    };
+    const setJob = (job) => {
+      const prev = curJob; curJob = job;
+      if (jobSig(prev) === jobSig(job)) return;
+      const ended = !!prev && !!job && prev.id === job.id && prev.status === "rodando" && job.status !== "rodando";
+      const shown = wizShown();
+      if (shown && wiz.view === "job") renderWiz();
+      else if (!shown && ended && job.kind === "instalar") {  // visto terminar agora, com o assistente fechado (nunca a partir de evento antigo do SSE)
+        if (job.status === "ok") toast("placa configurada — pode tirar da USB", "ok");
+        else if (job.status === "cancelada") toast("configuração da placa cancelada");
+        else toast(`a placa não ficou pronta: ${job.error || "veja em «Na USB agora»"}`, "err");
+      }
+      if (d) { dropGone(); renderUsb(); }
+      if (ended) load();  // o cadastro e a lista da USB mudaram
+    };
+    const load = async () => {
+      if (!alive()) return;
+      if (loading) { again = true; return; }
+      loading = true; const n = ++reqN;
+      try {
+        const nd = await api("/api/boards");
+        if (!alive()) return;
+        d = nd || {}; loadErr = null;
+        if (n >= appliedN) { appliedN = n; setJob(d.job || null); }
+      } catch (e) {
+        if (!alive()) return;
+        loadErr = e; if (e.status) d = null;  // 409 (placas desligadas), 403…: não há o que mostrar. Queda de rede: fica o último estado na tela
+      } finally { loading = false; }
+      render();
+      if (first && d) { first = false; if (curJob && curJob.status === "rodando") followJob(); }  // abriu a página no meio de uma tarefa: reabre no passo certo
+      if (again) { again = false; load(); }
+    };
+    const pollJob = async () => {
+      if (!alive() || polling) return;
+      polling = true; polledAt = Date.now(); const n = ++reqN;
+      try { const j = await api("/api/boards/job"); if (alive() && n >= appliedN) { appliedN = n; setJob(j || null); } } catch (e) { /* o próximo tique tenta de novo */ } finally { polling = false; }
+    };
+    const pollSoon = () => {  // eventos de tarefa chegam em rajada na gravação: no máximo uma leitura a cada 400 ms, sem perder o último
+      if (pollTimer) return;
+      pollTimer = setTimeout(() => { pollTimer = null; pollJob(); }, Math.max(0, 400 - (Date.now() - polledAt)));
+    };
+    const send = async (path, body) => {  // POST que devolve a tarefa: vale mais que qualquer leitura pedida antes dele
+      const job = await api(path, { method: "POST", body });
+      appliedN = ++reqN; if (alive()) setJob(job || null);
+      return job;
+    };
+
+    // ---- cartão: suas placas (+ ligadas no notebook, sem cadastro, sensores antigos)
+    const editBoard = (b) => {
+      const name = el("input", { class: "input", value: b.name || "", maxlength: 40, placeholder: "ex.: Gás da cozinha" });
+      const place = el("input", { class: "input", value: b.place || "", maxlength: 32, placeholder: "ex.: cozinha" });
+      const save = async () => {
+        const n = name.value.trim(); if (!n) { toast("dê um nome para a placa", "err"); name.focus(); return; }
+        try { await api(`/api/boards/${encodeURIComponent(b.id)}`, { method: "PUT", body: { name: n, place: place.value.trim() } }); modal.close(); toast("salvo", "ok"); await load(); } catch (e) { toast(e.message, "err"); }
+      };
+      name.onkeydown = place.onkeydown = (e) => { if (e.key === "Enter") save(); };
+      modal.open([el("h3", {}, "Editar placa"), field("Nome", name), field("Cômodo", place),
+        el("div", { class: "small muted" }, "Nome e cômodo ficam só no Bip: não precisa ligar a placa na USB. Para trocar a função, ligue na USB e use Configurar."),
+        el("div", { class: "row", style: { justifyContent: "flex-end" } }, btn("Cancelar", modal.close, "ghost"), btn("Salvar", save, "primary"))]);
+      setTimeout(() => name.focus(), 50);
+    };
+    const forgetBoard = (b) => confirmBox("Esquecer a placa?", `O Bip deixa de ouvir ${q(b.name || shortId(b.id))}. Ela continua com o Wi‑Fi gravado até você configurá-la de novo pela USB.`, async () => {
+      try { await api(`/api/boards/${encodeURIComponent(b.id)}/forget`, { method: "POST" }); toast("placa esquecida", "ok"); } catch (e) { toast(e.message, "err"); }
+      await load();
+    }, "Esquecer");
+    const boardItem = (b) => {
+      const data = b.data || {}; const isGas = b.role === "gas";
+      const where = b.online ? ["online", b.ip, b.rssi != null ? signal(b.rssi) : null].filter(Boolean).join(" · ") : b.last_seen ? `visto ${ago(b.last_seen)}` : "ainda não apareceu na rede";
+      const extra = Object.entries(data).filter(([k]) => !isGas || !["estado", "raw", "base", "limiar"].includes(k));
+      return el("div", { class: `item ${b.online ? "" : "pl-off"}` },
+        el("div", { style: { minWidth: 0 } },
+          el("div", { class: "text pl-name", title: [b.chip, b.fw, b.id].filter(Boolean).join(" · ") },
+            el("span", { class: `dot ${b.online ? "on" : "off"}`, title: b.online ? "online" : "offline" }), el("b", {}, b.name || `placa ${shortId(b.id)}`),
+            isGas ? (b.online ? gasBadge(data.estado) : el("span", { class: "badge warn" }, "sem contato")) : null,
+            b.fw_current === false ? el("span", { class: "tbadge warn", title: `roda ${b.fw || "um firmware antigo"}${d.tools && d.tools.firmware ? ` · o atual é ${d.tools.firmware}` : ""} — ligue na USB e clique em Configurar para atualizar` }, "firmware antigo") : null),
+          el("div", { class: "meta" }, el("span", { class: "tag" }, b.role_label || b.role || "sem função"), b.place ? el("span", { class: "tag lay-life" }, b.place) : null, el("span", {}, where)),
+          isGas && b.online && data.raw != null ? el("div", { class: "small muted pl-read" }, `leitura ${data.raw}${data.limiar != null ? ` · alarme acima de ${data.limiar}` : ""}`) : null,
+          b.online && extra.length ? el("div", { class: "small muted mono pl-read" }, extra.map(([k, v]) => `${k} ${v !== null && typeof v === "object" ? JSON.stringify(v) : v}`).join(" · ")) : null),
+        el("div", { class: "actions" }, btn("", () => editBoard(b), "sm ghost icon", { title: "editar nome e cômodo", html: ICON.edit }), btn("", () => forgetBoard(b), "sm ghost icon", { title: "esquecer", html: ICON.trash })));
+    };
+    const wiredLine = (w) => el("div", { class: "pl-line" }, el("span", { class: `dot ${w.connected ? "on" : ""}` }), el("span", {}, PL_WIRED[w.kind] || w.kind || "placa"),
+      w.port ? el("span", { class: "mono muted" }, w.port) : null, el("span", { class: "muted small" }, w.connected ? (w.fw || "ligada") : "sem resposta agora"));
+    const unknownLine = (u) => el("div", { class: "pl-line", title: [u.id, u.fw].filter(Boolean).join(" · ") }, el("span", { class: "dot" }),
+      el("span", {}, `placa ${shortId(u.id)}${u.ip ? ` em ${u.ip}` : ""} — ${u.why === "assinatura" ? "a assinatura não confere: ligue na USB e configure de novo" : "ligue na USB para adotar"}`));
+    const legacyLine = (l) => el("div", { class: "pl-line", title: l.id || "" }, el("span", { class: `dot ${l.online ? "on" : "off"}` }),
+      el("span", {}, `sensor de gás antigo${l.local ? ` (${l.local})` : ""}${l.ip ? ` em ${l.ip}` : ""} — ligue na USB para atualizar`), l.online ? gasBadge(l.estado) : el("span", { class: "badge mute" }, "sem contato"));
+    const renderMain = () => {
+      const boards = d.boards || [], wired = d.wired || [], unknown = d.unknown || [], legacy = d.legacy || [];
+      const on = boards.filter((b) => b.online).length;
+      paint(mainCard,
+        el("div", { class: "row between" }, el("h3", {}, `Suas placas (${boards.length})`), boards.length ? el("span", { class: "hint" }, `${on} online`) : null),
+        loadErr ? notice("warn", "sem resposta do Bip agora — mostrando o último estado") : null,
+        d.listening === false ? notice("crit", `não consegui abrir a porta UDP${d.port ? ` ${d.port}` : ""}${d.last_error ? ` (${d.last_error})` : ""}: as placas não aparecem online`) : null,
+        boards.length ? el("div", { class: "list" }, ...boards.map(boardItem)) : el("div", { class: "empty" }, "nenhuma placa ainda — ligue uma na USB do notebook e ela aparece ao lado"),
+        wired.length ? [el("h4", { class: "pl-sub" }, "Ligadas no notebook"), el("div", { class: "pl-lines" }, ...wired.map(wiredLine))] : null,
+        unknown.length ? [el("h4", { class: "pl-sub" }, "Na rede, sem cadastro"), el("div", { class: "pl-lines" }, ...unknown.map(unknownLine))] : null,
+        legacy.length ? [el("h4", { class: "pl-sub" }, "Sensores antigos"), el("div", { class: "pl-lines" }, ...legacy.map(legacyLine))] : null);
+    };
+
+    // ---- cartão: radar de pessoas (o sinal de Wi‑Fi de cada placa balança quando alguém passa)
+    const RD_ZONE = { movimento: ["movimento agora", "warn"], recente: ["há pouco", "info"], livre: ["parado", "mute"] };
+    const RD_LINK = { movimento: "balançando", livre: "parado", calibrando: "aprendendo o sinal", "sem sinal": "sem sinal" };
+    const rdAgo = (s) => (s == null ? "" : s < 5 ? "agora" : s < 90 ? `há ${Math.round(s)} s` : s < 5400 ? `há ${Math.floor(s / 60)} min` : `há ${Math.floor(s / 3600)} h`);
+    const rdDb = (v) => String(v).replace("-", "−").replace(".", ",");
+    const rdBeat = () => `animation-delay:-${Date.now() % 1600}ms`;  // o pulso segue o relógio: redesenhar não o reinicia
+    const rdScope = (r) => {
+      const C = 150, R = 112, n = r.links.length, routerOn = r.zones.some((z) => z.router && z.state === "movimento");
+      let s = `<svg viewBox="0 0 300 300" role="img" aria-label="radar: o roteador no centro e uma placa em cada ponta">`;
+      for (const k of [1 / 3, 2 / 3, 1]) s += `<circle class="rd-ring" cx="${C}" cy="${C}" r="${(R * k).toFixed(1)}"/>`;
+      s += `<path class="rd-ring" d="M${C - R} ${C}H${C + R}M${C} ${C - R}V${C + R}"/>`;
+      r.links.forEach((l, i) => {
+        const a = (-90 + (360 * i) / n) * Math.PI / 180;
+        const far = l.rssi == null ? 1 : Math.min(1, Math.max(0.34, (-30 - l.rssi) / 60));  // sinal forte = perto do roteador
+        const x = C + R * far * Math.cos(a), y = C + R * far * Math.sin(a), hit = l.state === "movimento";
+        const cls = l.state === "sem sinal" ? "off" : l.state === "calibrando" ? "cal" : hit ? "hit" : "ok";
+        s += `<line class="rd-link ${cls}" x1="${C}" y1="${C}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" style="stroke-opacity:${hit ? (0.45 + 0.55 * l.activity).toFixed(2) : ""}"/>`;
+        if (hit && l.where === "placa") s += `<circle class="rd-pulse" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="7" style="${rdBeat()}"/>`;
+        s += `<circle class="rd-blip ${cls}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="6"/>`;
+        const lx = C + (R * far + 14) * Math.cos(a), ly = C + (R * far + 14) * Math.sin(a) + 4, name = l.place || l.name || "";
+        const anchor = Math.abs(Math.cos(a)) < 0.3 ? "middle" : Math.cos(a) > 0 ? "start" : "end";
+        s += `<text class="rd-label" x="${lx.toFixed(1)}" y="${(ly + (Math.sin(a) > 0.3 ? 8 : Math.sin(a) < -0.3 ? -6 : 0)).toFixed(1)}" text-anchor="${anchor}">${esc(name.length > 16 ? `${name.slice(0, 15)}…` : name)}</text>`;
+      });
+      if (routerOn) s += `<circle class="rd-pulse" cx="${C}" cy="${C}" r="9" style="${rdBeat()}"/>`;
+      s += `<circle class="rd-router${routerOn ? " hit" : ""}" cx="${C}" cy="${C}" r="8"/><text class="rd-label rd-center" x="${C}" y="${C + 24}" text-anchor="middle">roteador</text>`;
+      return `${s}</svg>`;
+    };
+    const rdSpark = (vals) => {
+      if (!vals || vals.length < 2) return "";
+      const lo = Math.min(...vals) - 1, hi = Math.max(...vals) + 1, w = 96, h = 22;
+      const pts = vals.map((v, i) => `${((i / (vals.length - 1)) * w).toFixed(1)},${(h - ((v - lo) / (hi - lo)) * h).toFixed(1)}`).join(" ");
+      return `<svg class="rd-spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true"><polyline points="${pts}"/></svg>`;
+    };
+    const rdHeadline = (r) => {
+      const on = r.zones.filter((z) => z.state === "movimento").map((z) => z.label);
+      if (!r.online) return "Sem sinal: nenhuma placa online agora";
+      if (!r.ready) return "Aprendendo como é o sinal com a casa parada…";
+      if (!on.length) return "Ninguém se mexendo agora";
+      return `Movimento ${on.length > 1 ? `em ${on.length} lugares: ` : "em: "}${on.join(", ")}`;
+    };
+    const renderRadar = () => {
+      const r = rd;
+      radarCard.hidden = !(r && r.enabled !== false && r.boards);
+      if (radarCard.hidden) return;
+      const moving = r.zones.some((z) => z.state === "movimento");
+      radarCard.classList.toggle("rd-live", r.ready > 0);
+      paint(radarHead,
+        el("div", { class: "row between" }, el("h3", {}, "Radar de pessoas"), el("span", { class: "hint" }, `${r.ready} de ${r.boards} ${r.boards === 1 ? "placa pronta" : "placas prontas"}`)),
+        el("div", { class: `rd-now${moving ? " on" : ""}` }, rdHeadline(r)));
+      paint(radarDraw, el("div", { html: rdScope(r) }));
+      const zone = (z) => el("div", { class: "rd-zone" }, el("b", {}, z.label), badge(RD_ZONE, z.state),
+        el("span", { class: "muted small" }, z.state === "movimento" ? (z.for_s >= 5 ? `faz ${Math.round(z.for_s)} s` : "") : z.state === "recente" ? rdAgo(z.last_s) : ""));
+      const link = (l) => el("div", { class: "rd-line", title: l.id },
+        el("div", { class: "rd-line-name" }, el("b", {}, l.name), el("span", { class: "muted small" }, RD_LINK[l.state] + (l.state === "calibrando" ? ` ${l.calib}%` : ""))),
+        el("span", { html: rdSpark(l.spark) }),
+        el("span", { class: "muted small mono" }, l.rssi == null ? "" : `${rdDb(l.rssi)} dBm · ±${rdDb((l.sigma || 0).toFixed(1))}`));
+      const moves = (r.events || []).filter((e) => e.kind === "movimento").slice(0, 4);
+      paint(radarList,
+        el("h4", { class: "pl-sub" }, "Cômodos"), el("div", { class: "rd-zones" }, ...r.zones.map(zone)),
+        el("h4", { class: "pl-sub" }, "Sinal de cada placa"), el("div", { class: "rd-lines" }, ...r.links.map(link)),
+        moves.length ? [el("h4", { class: "pl-sub" }, "Últimos movimentos"), el("div", { class: "small muted" }, moves.map((e) => `${e.zone} (${rdAgo(e.age_s)})`).join(" · "))] : null,
+        el("div", { class: "hint rd-hint" }, r.crossed
+          ? "O corpo de quem passa balança o sinal entre a placa e o roteador. Se só uma placa balança, é no cômodo dela; se todas balançam juntas, é perto do roteador. Sente movimento, não gente parada."
+          : "Com duas placas ou mais, em cômodos diferentes, o radar cruza os sinais e separa o cômodo da placa do lado do roteador. Sente movimento, não gente parada."));
+    };
+    const loadRadar = async () => {
+      if (!alive() || rdLoading) return;
+      rdLoading = true;
+      try { const nr = await api("/api/boards/radar"); if (alive()) { rd = nr; renderRadar(); } } catch (e) { /* o próximo tique tenta de novo */ } finally { rdLoading = false; }
+    };
+
+    // ---- cartão: na USB agora
+    const usbHelp = () => modal.open([el("h3", {}, "A placa não apareceu?"),
+      el("div", { class: "pl-help" },
+        el("div", {}, el("b", {}, "Cabo só de carga. "), "É o caso mais comum: a luz da placa acende, mas o notebook não vê nada. Troque por um cabo que passe dados."),
+        el("div", {}, el("b", {}, "Porta certa. "), "No ESP32‑S3 há duas USB: use a marcada UART ou COM."),
+        el("div", {}, el("b", {}, "Direto no notebook. "), "Ligue fora de hub ou adaptador."),
+        el("div", {}, el("b", {}, "Outro programa. "), "Feche o monitor serial (Arduino, PlatformIO) que estiver com a porta aberta.")),
+      el("div", { class: "small muted" }, "Depois de plugar, a placa aparece sozinha na lista em poucos segundos."),
+      el("div", { class: "row", style: { justifyContent: "flex-end" } }, btn("Entendi", modal.close, "primary"))]);
+    const usbItem = (u) => {
+      const t = d.tools || {}; const mine = curJob && curJob.port === u.port && curJob.id !== PL.gone ? curJob : null; const running = !!curJob && curJob.status === "rodando";
+      let state = null; const acts = [];
+      if (u.owner) state = PL_OWNER[u.owner] || `é da placa de ${u.owner} — não mexo nela`;
+      else if (u.native) state = "USB nativa da Espressif (a do rosto é assim) — não gravo por ela. No ESP32‑S3, use a porta marcada UART/COM.";
+      else if (mine && mine.status === "rodando") { state = el("span", { class: "badge run" }, el("i", { class: "pulse" }), mine.kind === "instalar" ? "configurando…" : "identificando…"); acts.push(btn("acompanhar", () => followJob(), "sm")); }
+      else if (u.busy) state = u.busy;
+      else {
+        const done = mine && mine.kind === "instalar" && mine.status === "ok"; const failed = mine && mine.kind === "instalar" && mine.status === "erro";
+        if (done) state = "configurada · pode tirar da USB"; else if (failed) state = "a última tentativa não deu certo";
+        const why = t.usb_owner === false ? "outro Bip neste notebook cuida da USB" : running ? "já tem uma placa sendo configurada" : null;
+        acts.push(btn(done ? "Configurar de novo" : "Configurar", () => openWizard(u.port), done ? "sm" : "sm primary", { disabled: !!why, title: why }));
+        if (done || failed) acts.push(btn(failed ? "ver o que houve" : "ver", () => followJob(), "sm ghost"));
+      }
+      return el("div", { class: "item pl-usb" }, el("div", { style: { minWidth: 0 } },
+        el("div", { class: "text" }, el("b", {}, u.label || "placa USB")), el("div", { class: "mono muted pl-port", title: [u.vid != null ? `VID ${hex4(u.vid)}` : null, u.pid != null ? `PID ${hex4(u.pid)}` : null, u.serial ? `série ${u.serial}` : null].filter(Boolean).join(" · ") }, u.port || ""),
+        state ? el("div", { class: "pl-state" }, state) : null, acts.length ? el("div", { class: "pl-act" }, ...acts) : null));
+    };
+    const renderUsb = () => {
+      const usb = d.usb || [], t = d.tools || {};
+      paint(usbCard,
+        el("div", { class: "row between" }, el("h3", {}, "Na USB agora"), btn("Não apareceu?", usbHelp, "sm ghost pl-link")),
+        usb.length ? el("div", { class: "list" }, ...usb.map(usbItem)) : el("div", { class: "empty small" }, "nenhuma placa na USB — use um cabo de dados (cabo só de carga não aparece). No ESP32‑S3, a porta marcada UART"),
+        t.usb_owner === false ? notice("warn", "Outro Bip aberto neste notebook já cuida da USB. Configure as placas pelo painel dele, ou feche-o e reinicie este.") : null,
+        t.esptool === false ? notice("warn", "Para gravar placas novas falta o esptool. Instale com .venv/bin/pip install esptool ou aponte ROBO_BOARDS_ESPTOOL para ele no .env. Placa que já tem o bip-node dá para configurar assim mesmo.") : null,
+        t.firmware_ready === false ? notice("warn", "Para gravar placas novas falta o firmware pronto (firmware/bip_node/pronto). Rode ./scripts/placas-firmware.") : null,
+        t.firmware_stale ? notice("warn", "o firmware pronto é mais antigo que o código — rode ./scripts/placas-firmware") : null);
+    };
+
+    // ---- cartão: wi‑fi das placas
+    const wifiModal = (onDone, redes) => {
+      const cur = (d && d.wifi) || {};
+      const ssid = el("input", { class: "input", value: cur.ssid || "", placeholder: "nome da rede, igual aparece no celular", autocomplete: "off", autocapitalize: "none", autocorrect: "off", spellcheck: "false" });
+      const pass = el("input", { class: "input", type: "password", autocomplete: "new-password", placeholder: "senha do Wi‑Fi (deixe vazio se a rede for aberta)" });  // nunca preenchido com valor vindo da API
+      const err = el("div", {}); const saveBtn = btn("Salvar", () => save(), "primary");
+      const insecure = location.protocol !== "https:" && !["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+      const back = () => { pass.value = ""; modal.close(); if (onDone) onDone(); };
+      const save = async () => {
+        const s = ssid.value.trim(); if (!s) { toast("escreva o nome da rede", "err"); ssid.focus(); return; }
+        saveBtn.disabled = true;
+        if (insecure) {  // o Bip diz se este canal vale (o notebook pelo IP da rede vale; um celular por http não): pergunta antes de mandar a senha
+          let me = null; try { me = await api("/api/home/hello"); } catch (e) { me = null; }
+          if (me && !(me.local || me.secure)) {
+            fill(err, errBlock("por segurança, a senha do Wi‑Fi só é aceita no próprio notebook ou pelo endereço https do Bip — não mandei nada", "abra o painel no notebook do Bip (ou pelo endereço https) e digite de novo"));
+            saveBtn.disabled = false; return;
+          }
+        }
+        try {
+          const out = await api("/api/boards/wifi", { method: "PUT", body: { ssid: s, password: pass.value } });
+          if (d && out) d.wifi = out;
+          toast("wi‑fi salvo", "ok"); back(); render(); load();
+        } catch (e) { fill(err, errBlock(e.message, e.fix)); saveBtn.disabled = false; }  // inclui o 400 do canal seguro, do jeito que o Bip mandou
+      };
+      ssid.onkeydown = (e) => { if (e.key === "Enter") pass.focus(); };
+      pass.onkeydown = (e) => { if (e.key === "Enter") save(); };
+      modal.open([el("h3", {}, cur.ssid ? "Trocar o Wi‑Fi das placas" : "Definir o Wi‑Fi das placas"),
+        insecure ? notice("warn", "Você abriu o painel por http pela rede: a senha viajaria sem proteção, e o Bip costuma recusar. Prefira digitar no próprio notebook (http://localhost:8765/painel) ou pelo endereço https do Bip.") : null,
+        field("Rede", ssid),
+        redes && redes.length ? el("div", {}, el("div", { class: "small muted", style: { marginBottom: "6px" } }, "redes que a placa enxerga — clique para usar o nome"),
+          el("div", { class: "chips" }, ...redes.map((r) => el("button", { class: "chip ex", type: "button", title: r.rssi != null ? signal(r.rssi) : "", onclick: () => { ssid.value = r.ssid || ""; pass.focus(); } }, r.ssid)))) : null,
+        field("Senha", pass),
+        el("div", { class: "small muted" }, "As placas só usam Wi‑Fi de 2,4 GHz. A senha fica só neste notebook e vai para a placa pelo cabo USB."),
+        err,
+        el("div", { class: "row", style: { justifyContent: "flex-end" } }, btn("Cancelar", back, "ghost"), saveBtn)]);
+      setTimeout(() => (cur.ssid ? pass : ssid).focus(), 50);
+    };
+    const forgetWifi = () => confirmBox("Apagar o Wi‑Fi guardado?", "O Bip esquece a rede e a senha. As placas já configuradas continuam funcionando; para configurar outra, defina o Wi‑Fi de novo.", async () => {
+      try { await api("/api/boards/wifi", { method: "DELETE" }); toast("wi‑fi apagado", "ok"); } catch (e) { toast(e.message, "err"); }
+      await load();
+    }, "Apagar");
+    const renderWifi = () => {
+      const w = d.wifi || {};
+      paint(wifiCard, el("h3", {}, "Wi‑Fi das placas"),
+        w.ssid ? [el("div", {}, el("b", {}, w.ssid), el("span", { class: "muted" }, w.has_password ? " · senha guardada neste notebook" : " · rede aberta, sem senha")),
+          el("div", { class: "hint", style: { marginTop: "4px" } }, `${w.saved_at ? `salvo ${ago(w.saved_at)} · ` : ""}vai para cada placa pelo cabo USB, na hora de configurar`),
+          el("div", { class: "row", style: { marginTop: "12px" } }, btn("trocar", () => wifiModal(), "sm"), btn("apagar", forgetWifi, "sm ghost"))]
+          : [notice("warn", "Falta a rede: sem ela não dá para configurar placas"), el("div", { class: "row", style: { marginTop: "12px" } }, btn("Definir Wi‑Fi", () => wifiModal(), "primary"))]);
+    };
+
+    // ---- assistente "Placa nova" (modal): Identificar → Nome e função → Gravar e configurar → Pronto
+    const wizShown = () => !!wiz && wizBox.isConnected && $("#modal").classList.contains("open");
+    const showWiz = () => modal.open([wizBox]);
+    const backToWiz = () => { showWiz(); renderWiz(); };
+    const newWiz = (port, view) => ({ port, view, probe: null, form: { name: "", role: "", place: "", allow: false, env: "" }, err: null, posting: false, last: PL.last && PL.last.port === port ? PL.last.body : null });
+    const openWizard = (port) => { wiz = newWiz(port, "post"); wiz.last = null; showWiz(); startProbe(); };
+    const followJob = () => {  // reabre o assistente em cima da tarefa que existe (fechar o modal nunca cancela nada)
+      if (!curJob) return;
+      if (!wiz || wiz.port !== curJob.port) wiz = newWiz(curJob.port, "job"); else { wiz.view = "job"; wiz.err = null; }
+      showWiz(); renderWiz();
+    };
+    const startProbe = async () => {
+      const w = wiz; w.view = "post"; w.err = null; w.posting = true; w.probe = null; renderWiz();
+      try { await send("/api/boards/usb/probe", { port: w.port }); w.view = "job"; } catch (e) { w.err = e; }
+      w.posting = false; if (wiz === w) renderWiz();
+    };
+    const startSetup = async (extra) => {
+      const w = wiz; if (!w.last || w.posting) return;
+      PL.last = { port: w.port, body: w.last };
+      w.err = null; w.posting = true; renderWiz();
+      try { await send("/api/boards/usb/setup", { ...w.last, ...(extra || {}) }); w.view = "job"; } catch (e) { w.err = e; }
+      w.posting = false; if (wiz === w) renderWiz();
+    };
+    const cancelJob = async () => { try { await send("/api/boards/job/cancel"); toast("cancelando…"); } catch (e) { toast(e.message, "err"); } };
+    const submitForm = () => {
+      const w = wiz, f = w.form, p = w.probe || {};
+      if (!f.name.trim()) { toast("dê um nome para a placa", "err"); const i = $("input.input", wizBox); if (i) i.focus(); return; }
+      if (!f.role) { toast("escolha a função da placa", "err"); return; }
+      if (!(d && d.wifi && d.wifi.ssid)) { toast("defina o Wi‑Fi das placas primeiro", "err"); return; }
+      if (p.needs_confirm && !f.allow) { toast("ligue «pode gravar» para continuar", "err"); return; }
+      w.last = { port: w.port, name: f.name.trim(), role: f.role, place: f.place.trim(), flash: "auto", allow_erase: !!(p.needs_confirm && f.allow) };
+      if (f.env) w.last.env = f.env;
+      startSetup();
+    };
+    const adopt = (job) => {  // a identificação terminou bem: guarda o achado e semeia o formulário com o que o Bip já sabe da placa
+      const p = job.result || {}; const k = p.known || null; const f = wiz.form;
+      wiz.probe = p; wiz.view = "achado";
+      wiz.form = { name: (k && k.name) || f.name, role: (k && k.role) || f.role || (p.kind === "gas-antigo" ? "gas" : ""), place: (k && k.place) || f.place, allow: false, env: "" };
+    };
+    const plStepper = (idx, st) => el("div", { class: "stepper pl-steps" }, ...PL_STEPS.map((label, i) => {
+      const cls = st === "done" || i < idx ? "done" : i === idx ? st : "todo";
+      return el("div", { class: `step ${cls}` }, el("span", { class: "dotc" }, cls === "done" ? el("span", { html: ICON.check }) : String(i + 1)), el("span", { class: "lab" }, label));
+    }));
+    const phaseLine = (text) => el("div", { class: "pl-phase" }, el("span", { class: "badge run" }, el("i", { class: "pulse" }), "trabalhando"), el("span", {}, text));
+    const logView = (j) => { const log = (j && j.log) || []; return log.length ? el("div", { class: "sc-live mono" }, ...log.slice(-80).map((l) => el("div", { class: `ll ${PL_LVL.has(l.lvl) ? l.lvl : "info"}` }, l.t ? el("span", { class: "st" }, clock(l.t)) : null, l.text || ""))) : null; };
+    const probeView = (p, f, t) => {
+      const refused = p.refused || PL_REFUSED[p.kind] || "";
+      if (refused) return [notice("crit", refused)];
+      const k = p.known || null;
+      const headline = p.kind === "node" ? `Já é uma placa do Bip${p.fw ? ` (${p.fw})` : ""}${k ? ` — ${q(k.name || shortId(k.id))}, função ${k.role_label || k.role || "?"}` : " — ainda sem cadastro neste Bip"}`
+        : p.kind === "gas-antigo" ? `Placa do Bip com firmware antigo${p.fw ? ` (${p.fw})` : ""}: vou atualizar`
+        : p.kind === "muda" ? "Placa sem firmware do Bip" : p.kind === "outra" ? "Placa com outro programa gravado" : "Placa encontrada";
+      const chipName = ((t.envs || []).find((e) => e.key === p.env) || {}).label || p.chip;
+      const facts = [chipName, p.flash_mb ? `${p.flash_mb} MB` : null, p.mac ? `MAC ${p.mac}` : null].filter(Boolean).join(" · ");  // p.label repete o título em frase: fica só no log
+      const envs = t.envs || [];
+      return [el("div", {}, el("b", {}, headline), facts ? el("div", { class: "small muted", style: { marginTop: "3px" } }, facts) : null),
+        el("div", { class: "small muted" }, p.flash_needed ? "Próximo passo: você dá nome e função, e o Bip grava o firmware dele e manda a rede pelo cabo." : "O firmware já é o atual: falta só o nome, a função e mandar a rede pelo cabo."),
+        p.needs_env ? el("div", {}, el("div", { style: { marginBottom: "8px" } }, "Não consegui descobrir o chip. Que placa é?"),
+          envs.length ? el("div", { class: "seg pl-seg" }, ...envs.map((e) => el("button", { class: `seg-b ${f.env === e.key ? "on" : ""}`, type: "button", onclick: () => { f.env = e.key; renderWiz(); } }, e.label || e.key)))
+            : el("div", { class: "small muted" }, "não há firmware pronto para escolher — rode ./scripts/placas-firmware"),
+          el("div", { class: "small muted", style: { marginTop: "8px" } }, "Se escolher errado não estraga nada: a gravação recusa e você tenta de novo.")) : null];
+    };
+    const renderWiz = () => {
+      if (!wiz) return;
+      const w = wiz, t = (d && d.tools) || {}, wifi = (d && d.wifi) || {};
+      if (w.view === "job" && curJob && curJob.port && curJob.port !== w.port) { w.port = curJob.port; w.probe = null; w.last = null; }  // a tarefa em curso é de outra porta: segue ela
+      if (w.view === "job" && curJob && curJob.kind === "identificar" && curJob.status === "ok") adopt(curJob);
+      const f = w.form, p = w.probe || {};
+      const netList = (curJob && curJob.error_code === "rede_invisivel" && curJob.result && curJob.result.redes) || p.redes || null;
+      const toWifi = () => wifiModal(backToWiz, netList);
+      const close = btn("Fechar", modal.close, "ghost");
+      let idx = 0, st = "now"; const body = [], foot = [];
+
+      if (w.view === "post") {  // pedindo a identificação
+        if (w.err) {
+          st = "fail"; body.push(errBlock(w.err.message, w.err.fix)); foot.push(close);
+          if (w.err.code === "ja_rodando" && curJob && curJob.status === "rodando") foot.push(btn("Acompanhar a que está rodando", () => followJob(), "primary"));
+          else if (!PL_NO_RETRY.has(w.err.code)) foot.push(btn("Tentar de novo", () => startProbe(), "primary"));
+        } else { st = "active"; body.push(phaseLine("pedindo ao Bip para olhar a porta…")); foot.push(close); }
+      } else if (w.view === "achado") {  // o que a placa é
+        const refused = !!(p.refused || PL_REFUSED[p.kind]);
+        st = refused ? "fail" : "now"; body.push(...probeView(p, f, t));
+        if (refused) foot.push(btn("Fechar", modal.close, "primary"));
+        else foot.push(close, btn("Continuar", () => { if (p.needs_env && !f.env) { toast("escolha o tipo da placa", "err"); return; } w.view = "dados"; w.err = null; renderWiz(); }, "primary"));
+      } else if (w.view === "dados") {  // nome, função, cômodo
+        idx = 1;
+        const name = el("input", { class: "input", value: f.name, maxlength: 40, placeholder: "ex.: Gás da cozinha", oninput: () => { f.name = name.value; }, onkeydown: (e) => { if (e.key === "Enter") submitForm(); } });
+        const place = el("input", { class: "input", value: f.place, maxlength: 32, placeholder: "ex.: cozinha", oninput: () => { f.place = place.value; }, onkeydown: (e) => { if (e.key === "Enter") submitForm(); } });
+        const roles = (d && d.roles) || [];
+        const opts = el("div", { class: "options" }, ...roles.map((r) => {
+          const pick = () => { f.role = r.key; $$(".option", opts).forEach((x) => { x.classList.toggle("selected", x === o); x.setAttribute("aria-pressed", x === o ? "true" : "false"); }); };
+          const o = el("div", { class: `option ${r.key === f.role ? "selected" : ""}`, role: "button", tabindex: "0", "aria-pressed": r.key === f.role ? "true" : "false", onclick: pick, onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } } },
+            el("div", { class: "name" }, r.label || r.key), r.desc ? el("div", { class: "desc" }, r.desc) : null, r.pins ? el("div", { class: "desc" }, `ligação: ${r.pins}`) : null);
+          return o;
+        }));
+        const blind = !!wifi.ssid && (Array.isArray(p.redes) ? !p.redes.some((r) => r.ssid === wifi.ssid) : p.sees_wifi === false);
+        body.push(w.err ? errBlock(w.err.message, w.err.fix) : null, field("Nome", name),
+          el("div", { class: "field" }, el("span", { class: "lab" }, "Função"), roles.length ? opts : el("div", { class: "small muted" }, "o Bip não mandou a lista de funções")),
+          field("Cômodo", place),
+          wifi.ssid ? el("div", { class: "row between" }, el("span", {}, el("span", { class: "muted" }, "Wi‑Fi: "), el("b", {}, wifi.ssid)), btn("trocar", toWifi, "sm ghost"))
+            : notice("warn", el("div", {}, "Falta a rede: sem ela não dá para configurar placas"), el("div", { style: { marginTop: "8px" } }, btn("Definir Wi‑Fi", toWifi, "sm primary"))),
+          blind ? notice("warn", `Daqui a placa não está enxergando a rede ${q(wifi.ssid)}. Elas só usam 2,4 GHz — confira o nome (maiúsculas contam) ou aproxime do roteador.`) : null,
+          p.needs_confirm ? notice("warn", el("div", {}, "Esta placa não se identificou. Gravar apaga o programa que estiver nela."),
+            el("div", { class: "row pl-allow" }, switchEl(f.allow, (v) => { f.allow = v; }, "pode gravar"), el("span", {}, "pode gravar"))) : null);
+        foot.push(btn("Voltar", () => { w.view = "achado"; w.err = null; renderWiz(); }, "ghost"),
+          btn(w.posting ? "começando…" : p.flash_needed ? "Gravar e configurar" : "Configurar", submitForm, "primary", { disabled: w.posting }));
+      } else {  // acompanhando a tarefa
+        const j = curJob;
+        if (!j) { st = "fail"; body.push(notice("warn", "Não achei mais a tarefa — o Bip pode ter reiniciado.")); foot.push(close, btn("Começar de novo", () => startProbe(), "primary")); }
+        else {
+          const inst = j.kind === "instalar"; idx = inst ? 2 : 0;
+          if (w.err) body.push(errBlock(w.err.message, w.err.fix));
+          if (j.status === "rodando") {
+            st = "active"; body.push(phaseLine(PL_PHASE[j.phase] || "trabalhando…"));
+            if (inst && j.phase === "gravar") { const pct = Math.max(0, Math.min(100, Math.round(Number(j.progress) || 0))); body.push(el("div", { class: "row" }, el("progress", { class: "pl-progress", value: pct, max: 100 }), el("span", { class: "score" }, `${pct}%`))); }
+            body.push(logView(j), el("div", { class: "small muted" }, "Pode fechar esta janela: a tarefa continua, e a tela avisa quando terminar. Não tire a placa da USB."));
+            foot.push(btn("", cancelJob, "ghost", { html: ICON.stop + " cancelar" }), close);
+          } else if (inst && j.status === "ok") {
+            idx = 3; st = "done";
+            const r = j.result || {}; const b = r.board || {}; const live = ((d && d.boards) || []).find((x) => x.id === b.id);
+            const online = live ? !!live.online : !j.warning;
+            body.push(notice("good", `${b.name || (w.last && w.last.name) ? q(b.name || w.last.name) : "A placa"} ${online ? "está online" : "está configurada"}${r.ip ? ` (${r.ip})` : ""}. Pode tirar da USB e ligar na tomada.`),
+              j.warning ? notice("warn", j.warning) : null);
+            foot.push(btn("Fechar", modal.close, "primary"));
+          } else {  // erro ou cancelada
+            st = "fail";
+            const code = j.error_code || ""; const canceled = j.status === "cancelada";
+            if (canceled) body.push(notice("warn", el("div", {}, j.error || "Cancelado."), el("div", { class: "pl-fix" }, j.fix || (inst ? "Se parou no meio da gravação, a placa ficou sem programa: é só configurar de novo." : ""))));
+            else body.push(errBlock(j.error || PL_FALLBACK[code], j.fix));
+            if (code === "rede_invisivel") body.push(el("div", {}, el("div", { class: "small muted", style: { marginBottom: "6px" } }, "redes que a placa enxerga agora:"), redesList(j.result && j.result.redes)));
+            body.push(logView(j));
+            foot.push(close);
+            if (inst && w.probe) foot.push(btn("Voltar", () => { w.view = "dados"; w.err = null; renderWiz(); }, "ghost"));
+            if (["senha", "rede", "rede_invisivel", "sem_wifi"].includes(code)) foot.push(btn(code === "sem_wifi" ? "Definir Wi‑Fi" : "Trocar Wi‑Fi", toWifi));
+            if (code === "rede_invisivel" && w.last) foot.push(btn("Tentar mesmo assim", () => startSetup({ skip_scan: true }), "", { disabled: w.posting }));
+            if (!PL_NO_RETRY.has(code)) foot.push(inst && w.last ? btn(w.posting ? "começando…" : "Tentar de novo", () => startSetup(), "primary", { disabled: w.posting }) : btn(inst ? "Começar de novo" : "Tentar de novo", () => startProbe(), "primary"));
+          }
+        }
+      }
+      const known = p.known || null;
+      const changed = paint(wizBox, el("div", { class: "row between" }, el("h3", {}, known ? `Placa ${q(known.name || shortId(known.id))}` : "Placa nova"), el("span", { class: "mono muted pl-port" }, w.port || "")),
+        plStepper(idx, st), ...body, el("div", { class: "row pl-foot" }, ...foot));
+      if (changed) { const lg = $(".sc-live", wizBox); if (lg) lg.scrollTop = lg.scrollHeight; }
+    };
+
+    // ---- página
+    const render = () => {
+      if (!alive()) return;
+      if (!d) {
+        const off = loadErr && loadErr.status === 409;
+        paint(offCard, el("h3", {}, "Placas"),
+          off ? [notice("warn", el("div", {}, loadErr.message), loadErr.fix ? el("div", { class: "pl-fix" }, loadErr.fix) : null), el("div", { class: "hint", style: { marginTop: "10px" } }, "esta tela volta sozinha quando o Bip subir com as placas ligadas")]
+            : el("div", { class: "empty" }, loadErr ? (loadErr.status ? loadErr.message : "sem resposta do Bip — ele está rodando?") : "carregando…"));
+        if (!offCard.isConnected) root.replaceChildren(offCard);
+        return;
+      }
+      dropGone(); renderMain(); renderUsb(); renderWifi();
+      if (!grid.isConnected) root.replaceChildren(grid);
+      if (wizShown() && wiz.view !== "dados") renderWiz();  // no formulário não: redesenhar tiraria o cursor do campo
+    };
+    const soon = debounce(load, 400);
+    S.refreshers.add((kind, data) => { if (kind !== "placas") return; if (data && data.kind === "tarefa") pollSoon(); else soon(); });  // o evento só avisa; os dados vêm de GET /api/boards (só do dono)
+    const timer = setInterval(() => {  // 3 s com a página aberta, 1 s com tarefa rodando; para sozinho ao sair da página
+      if (!alive()) { clearInterval(timer); return; }
+      if (document.hidden) return;
+      ticks += 1;
+      if (curJob && curJob.status === "rodando" && Date.now() - polledAt > 900) pollJob();
+      if (ticks % 3 === 0) load();
+      if (d) loadRadar();  // o radar anda de segundo em segundo, como o batimento das placas
+    }, 1000);
+    await load();
+    if (d) loadRadar();
+  }
+
   async function route() {
     $("#drawer").classList.remove("open"); $("#scrim").classList.remove("open"); modal.close();
     const hash = location.hash.replace(/^#\/?/, "") || "inicio";
@@ -704,6 +1510,7 @@
     $$("#nav a").forEach((a) => a.classList.toggle("active", a.dataset.page === S.page));
     const [t, sub] = TITLES[S.page]; $("#page-title").textContent = t; $("#page-sub").textContent = sub;
     S.refreshers.clear();
+    if (S.leave) { const leave = S.leave; S.leave = null; try { leave(); } catch (err) { console.warn(err); } }  // a página que sai solta o que segura (a Casa 3D: o contexto WebGL)
     const root = $("#page"); root.className = "fade-in"; root.replaceChildren(el("div", { class: "empty" }, "carregando…"));
     try { await PAGES[S.page](root, arg); } catch (e) { root.replaceChildren(el("div", { class: "empty" }, `erro: ${e.message}`)); console.error(e); }
   }
@@ -751,7 +1558,23 @@
     const loopCard = el("div", { class: "card" });
     const LOOP_PT = { responder: "responder", ouvir: "transcrever", olhar: "olhar", cumprimentar: "cumprimentar", sono: "sono (memória)" };
     const PRIO_PT = { interactive: "pessoa", reactive: "reação", background: "fundo" };
+    const TIER_PT = { local: "local", local_grande: "local maior", remoto: "remoto", nuvem: "nuvem" };
+    const modelsBlock = (md) => {  // roteador de modelos: em que nível cada decisão rodou, quantas vezes subiu, e se alguma imagem saiu
+      if (!md || !md.tiers) return null;
+      const tiers = md.tiers.map((t) => el("span", { class: `chip${t.available ? " accent" : ""}`, title: t.available ? (t.model || "") : (t.why || "indisponível") }, `${TIER_PT[t.tier] || t.tier}${t.available ? "" : " ✕"}`));
+      const rows = Object.entries(md.decisions || {}).sort((a, b) => b[1].n - a[1].n).slice(0, 8).map(([name, d]) => el("div", { class: "small", style: { padding: "2px 0" } },
+        el("b", {}, name), el("span", { class: "muted" }, ` ${d.n}× · ` + Object.entries(d.niveis).filter(([, v]) => v.n).map(([k, v]) => `${TIER_PT[k] || k} ${v.n}${v.media_s != null ? ` (${Number(v.media_s).toFixed(1)} s)` : ""}`).join(" · ")
+          + (d.subidas ? ` · ${d.subidas} subida${d.subidas > 1 ? "s" : ""}` : "") + (d.erros ? ` · ${d.erros} erro${d.erros > 1 ? "s" : ""}` : ""))));
+      const out = Object.entries(md.images_out || {});
+      const egress = (md.image_egress || []).map((t) => TIER_PT[t] || t).join(" e ");
+      return el("div", { style: { marginTop: "10px", borderTop: "1px solid var(--border)", paddingTop: "8px" } },
+        el("div", { class: "row between" }, el("b", { class: "small" }, "Roteador de modelos"), el("div", { class: "chips" }, ...tiers)),
+        rows.length ? el("div", { style: { marginTop: "4px" } }, ...rows) : el("div", { class: "hint" }, "nenhuma decisão passou por ele ainda"),
+        el("div", { class: "hint", style: { marginTop: "4px" } }, out.length ? `imagens que saíram do notebook: ${out.map(([k, n]) => `${n} para ${TIER_PT[k] || k}`).join(", ")}` : egress ? `imagem de câmera pode ir para: ${egress} (nenhuma saiu ainda)` : "nenhuma imagem sai do notebook"),
+        (md.warnings || []).length ? el("div", { class: "small", style: { color: "#f3d28f" } }, md.warnings.join(" · ")) : null);
+    };
     const renderLoop = async () => { let d; try { d = await api("/api/loop"); } catch { return; }
+      let md = null; try { md = await api("/api/models"); } catch { md = null; }
       if (!d.enabled) { loopCard.replaceChildren(el("h3", {}, "Fila do cérebro"), el("div", { class: "hint" }, "sem event loop (modo antigo)")); return; }
       const g = d.model_gate || {}; const m = d.model || {};
       const row = (t, icon) => el("div", { class: "small", style: { display: "grid", gridTemplateColumns: "1fr auto", gap: "8px", alignItems: "center", padding: "3px 0" } },
@@ -759,7 +1582,8 @@
         el("span", { class: "chip", style: { whiteSpace: "nowrap" } }, `${PRIO_PT[t.priority] || t.priority}${t.state === "running" ? ` · ${Number(t.ran_s).toFixed(0)}s` : ` · ~${Number(t.est_s).toFixed(0)}s`}`));
       loopCard.replaceChildren(el("div", { class: "row between" }, el("h3", {}, "Fila do cérebro"), m.breaker_open ? el("span", { class: "sev urgente" }, "modelo fora") : el("span", { class: "hint" }, `${d.stats.delivered} entregues`)),
         (d.active.length || d.queued.length || d.ready.length) ? el("div", {}, ...d.active.map((t) => row(t, "▶")), ...d.queued.slice(0, 5).map((t) => row(t, "·")), ...d.ready.map((t) => row(t, "✓"))) : el("div", { class: "hint" }, "ocioso — nada esperando"),
-        el("div", { class: "hint", style: { marginTop: "6px" } }, `modelo: ${g.active ? `ocupado (${(g.holders || []).map((h) => h.who).join(", ")})` : "livre"}${g.waiting ? ` · ${g.waiting} esperando` : ""} · ${g.preemptions || 0} vezes a pessoa passou na frente do fundo · espera máx ${g.max_wait_s || 0}s`)); };
+        el("div", { class: "hint", style: { marginTop: "6px" } }, `modelo: ${g.active ? `ocupado (${(g.holders || []).map((h) => h.who).join(", ")})` : "livre"}${g.waiting ? ` · ${g.waiting} esperando` : ""} · ${g.preemptions || 0} vezes a pessoa passou na frente do fundo · espera máx ${g.max_wait_s || 0}s`),
+        modelsBlock(md)); };
     renderLoop();
     const debouncedLoop = debounce(renderLoop, 400);
     const sceneCard = el("div", { class: "card" });
@@ -779,7 +1603,7 @@
     root.replaceChildren(el("div", { class: "grid cols-3" },
       el("div", { class: "card span-2" }, el("h3", {}, "Conversa ao vivo"), feed, el("div", { class: "row", style: { marginTop: "12px" } }, input, micBtn, el("button", { class: "btn primary icon", html: ICON.send, onclick: send }))),
       el("div", { class: "stack" }, presenceCard, sceneCard, loopCard, affectCard, evoCard, statsCard, profCard)));
-    S.refreshers.add((kind) => { if (kind === "reply" || kind === "transcript") renderFeed(); if (kind === "affect" || kind === "presence" || kind === "memory" || kind === "speaker") renderSide(); if (kind === "evolution" || kind === "reply") setTimeout(renderEvo, 600); if (kind === "scene") renderScene(); if (kind === "loop" || kind === "reply") debouncedLoop(); if (kind === "profile") profCard.querySelector("p").textContent = S.state.profile_summary = summarizeProfile(S.profile); });
+    S.refreshers.add((kind) => { if (kind === "reply" || kind === "transcript") renderFeed(); if (kind === "affect" || kind === "presence" || kind === "memory" || kind === "speaker") renderSide(); if (kind === "evolution" || kind === "reply") setTimeout(renderEvo, 600); if (kind === "scene") renderScene(); if (kind === "loop" || kind === "reply" || kind === "modelos") debouncedLoop(); if (kind === "profile") profCard.querySelector("p").textContent = S.state.profile_summary = summarizeProfile(S.profile); });
   }
   function speakerLine(st) {
     const sp = st.speaker || {};
@@ -817,9 +1641,12 @@
       return el("label", { class: "field" }, el("span", { class: "lab" }, label, val), el("div", { class: "range-wrap" }, inp, el("div", { class: "ends" }, el("span", {}, ends[0]), el("span", {}, ends[1]))), desc);
     };
     function fmtVal(key, v) { if (key === "speed") return `${Number(v).toFixed(2)}×`; if (key === "intelligence") return `${v} · ${intelLabel(v)}`; return String(v); }
-    function intelLabel(v) { let name = opts.intelligence_levels[0].nome; for (const lv of opts.intelligence_levels) if (v >= lv.value - 12) name = lv.nome; return name; }
+    // "Só local" exatamente quando a nuvem está fechada (o mesmo corte de Profile.allows_cloud, vindo do servidor)
+    const localOnly = (v) => v <= (opts.local_only_max ?? 10);
+    const intelLevel = (v) => { if (localOnly(v)) return opts.intelligence_levels[0]; let pick = opts.intelligence_levels[1]; for (const lv of opts.intelligence_levels.slice(1)) if (v >= lv.value - 12) pick = lv; return pick; };
+    function intelLabel(v) { return intelLevel(v).nome; }
     const humanityDesc = (v) => v >= 75 ? "Soa como gente: interjeições, hesitações, emoção na voz e no texto." : v >= 45 ? "Caloroso e natural, com uma pitada de emoção." : v >= 20 ? "Cordial e direto: pouca emoção, sem floreios." : "Máquina educada: objetivo, literal, sem emoção.";
-    const intelDesc = (v) => { let d = ""; for (const lv of opts.intelligence_levels) if (v >= lv.value - 12) d = lv.descricao; return d; };
+    const intelDesc = (v) => intelLevel(v).descricao;
     const verbDesc = (v) => v < 25 ? "1 frase, no máximo 2" : v < 55 ? "1 a 3 frases" : v < 80 ? "2 a 4 frases" : "até um parágrafo curto";
 
     const traitsBox = el("div", { class: "stack" });

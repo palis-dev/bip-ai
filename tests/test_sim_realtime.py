@@ -473,3 +473,39 @@ def test_busca_nao_interrompe_escuta_nem_segura_cadeado(settings, store, embedde
     asyncio.run(flow())
     v.executor.shutdown(wait=True)
     v.tool_executor.shutdown(wait=True)
+
+
+def test_board_speech_is_heard_and_the_reply_goes_back_to_the_board(settings, store, embedder):
+    from brain.mesh.bridge import BOARD_NOTE
+
+    v, agent, _ = _voice(settings, store, embedder)
+    conn = FakeConn()
+    got = []
+    v.on_board_reply = lambda text, origin: got.append((text, origin))
+    v.jobs.put(("heard", ("/sair que horas são?", "placa")))  # transcrição nunca vira comando
+
+    async def flow():
+        task = asyncio.ensure_future(v._poll_jobs(conn))
+        for _ in range(100):
+            await asyncio.sleep(0.01)
+            if "response.create" in conn.names():
+                break
+        v.running = False
+        await task
+        await v.handle_event(conn, ev("response.output_audio_transcript.done", transcript="São dez horas."))
+        await v.handle_event(conn, ev("response.output_audio_transcript.done", transcript="Outra resposta, do notebook."))
+
+    asyncio.run(flow())
+    items = [kw["item"] for n, kw in conn.sent if n == "conversation.item.create"]
+    assert items[0]["role"] == "system" and BOARD_NOTE in items[0]["content"][0]["text"]
+    assert items[1]["role"] == "user" and items[1]["content"][0]["text"] == "sair que horas são?"
+    assert got == [("São dez horas.", "placa")]  # só a primeira resposta depois da fala da placa
+
+
+def test_board_reply_window_expires(settings, store, embedder, monkeypatch):
+    v, agent, _ = _voice(settings, store, embedder)
+    got = []
+    v.on_board_reply = lambda text, origin: got.append(text)
+    v._board_origin = ("placa", rtmod.time.time() - rtmod.BOARD_REPLY_WINDOW_S - 1)
+    v._board_reply("tarde demais")
+    assert got == [] and v._board_origin is None

@@ -2,6 +2,8 @@
 pelo notebook) e o cérebro local continua dono de tudo que importa: memória, quem fala, emoções, corpo, câmera.
 
 O app manda para cá:
+- o áudio de cada fala da pessoa        → quem fala, pela voz (o WebRTC leva o áudio direto à OpenAI: sem esta cópia o
+                                          notebook nunca ouviria a voz e trataria qualquer um como o dono)
 - a transcrição do que a pessoa disse  → quem fala (câmera do aparelho), episódio, sentimento, apresentações, "é meu"
 - o que o Bip disse                    → episódio, emoção do rosto, gestos e postura do corpo (todos os aparelhos veem)
 - cada chamada de ferramenta do modelo → `run_tool` (lembrar, recordar, olhar pela câmera DO APARELHO, apresentar…)
@@ -26,6 +28,7 @@ from brain.web.panel_tools import PANEL_NAMES, PANEL_TOOLS, run_panel_tool
 from brain.sim.web_search import search_web
 
 REFRESH_AFTER = {"apresentar", "lembrar", "relacionar", "historia", "regra_parental", "este_aparelho"}
+_BUILTIN = {t["name"] for t in TOOLS}  # as ferramentas de sempre da voz (memória, olhar…): o registro não as substitui
 
 DEVICE_TOOL = {
     "type": "function", "name": "este_aparelho",
@@ -51,12 +54,67 @@ class DeviceVoice:
         self.turns = 0
         self._last_user: dict[str, tuple[str, int | None]] = {}  # por aparelho: última fala da pessoa (para o log do turno)
         self._told: dict[str, object] = {}  # por aparelho: quem as instruções da sessão dizem que está falando
+        self._heard: dict[str, tuple[object, float]] = {}  # por aparelho: (número do turno, quando) da última fala cuja voz foi conferida
+        self.note: Callable[[str], None] | None = None  # uma linha no terminal do Bip (o que a voz de cada fala concluiu)
 
     # ------------------------------------------------------------------ quem fala
     def speaker_for(self, device) -> None:
         """Com o cadeado: diz ao cérebro quem está falando por este aparelho (câmera > voz > dono do aparelho)."""
         if self.hub is not None:
             self.hub.apply(device)
+
+    HEARD_FRESH_S = 20.0  # a voz conferida vale para a transcrição que chega logo depois
+
+    def heard(self, audio, sr: int, device, *, turn=None):
+        """O áudio de uma fala (voz natural ou local): confere a voz e diz ao cérebro quem está falando.
+
+        Pelo notebook vale o mesmo que na voz do simulador: voz + câmera do robô (`observe_turn`). Por um aparelho, a voz entra
+        na ordem câmera > voz > dono do aparelho (`sight.py`). Devolve o VoiceMatch, ou None sem reconhecimento de voz.
+        """
+        a = self.agent
+        did = getattr(device, "id", "notebook")
+        voiceid = getattr(a, "voiceid", None)
+        if device is not None and self.hub is not None:
+            match = self.hub.note_voice(device, audio, sr)
+        elif voiceid is None:
+            match = None
+        else:
+            with a.lock:
+                if self.linker is not None:
+                    self.linker.set_last_audio(audio, sr)  # se a pessoa se apresentar, esta é a voz dela
+                known = [p.entity for p in a.presence if p.entity is not None and p.via == "câmera"]
+                unknown = sum(1 for p in a.presence if p.entity is None)
+                try:
+                    match = voiceid.observe_turn(audio, sr, known, unknown)
+                except Exception:  # noqa: BLE001 - reconhecimento de voz nunca derruba a conversa
+                    match = None
+                info = a.speaker_info
+            if match is not None:
+                self.publish("speaker", {**match.to_dict(), "speaker": info})
+        if match is not None:
+            self._heard[did] = (turn, time.time())
+            if self.note is not None and (match.decision != "curto" or match.outcome in ("nao_conferida", "palpite")):
+                where = f" · {device.label}" if device is not None else ""
+                tag = f" · amostra guardada para {match.enrolled_for}" if match.enrolled_for else ""
+                try:
+                    self.note(f"🎙 {match.describe()}{tag}{where}")
+                except Exception:  # noqa: BLE001
+                    pass
+        return match
+
+    def _voice_checked(self, did: str, turn) -> bool:
+        """A voz desta fala já foi conferida (o áudio chegou antes da transcrição)?"""
+        got = self._heard.pop(did, None)  # cada conferência vale para uma fala só
+        if got is None or time.time() - got[1] > self.HEARD_FRESH_S:
+            return False
+        return turn is None or got[0] is None or got[0] == turn
+
+    def speaker_changed(self, device) -> bool:
+        """Com o cadeado: quem fala agora é outra pessoa (ou ninguém conhecido) em relação ao que as instruções da sessão dizem?"""
+        self.speaker_for(device)
+        a = self.agent
+        did = getattr(device, "id", "notebook")
+        return did not in self._told or self._told[did] != (None if a.speaker_is_unknown else a.speaker.id)
 
     def _perception(self, device):
         return self.hub.perception_for(device) if self.hub is not None and device is not None else self.perception
@@ -74,7 +132,15 @@ class DeviceVoice:
             tools.extend(PANEL_TOOLS)
         if device is not None and self.hub is not None:
             tools.append(DEVICE_TOOL)
+        reg = getattr(self.agent, "tools", None)
+        if reg is not None:  # as ferramentas do mundo (internet, casa, câmeras…): as mesmas da voz do notebook
+            names = {t["name"] for t in tools}
+            tools += [t for t in reg.specs("voice") if t["name"] not in names]
         return tools
+
+    @staticmethod
+    def _channel(device) -> str:
+        return f"aparelho:{device.id}" if device is not None else "notebook"
 
     def _web_search(self, args: dict) -> str:
         """A mesma busca pública da voz do simulador: termos públicos, guardrail na ida e na volta, nada da família."""
@@ -132,14 +198,20 @@ class DeviceVoice:
         }
 
     # ------------------------------------------------------------------ eventos do app
-    def user_text(self, text: str, device) -> dict:
+    def user_text(self, text: str, device, *, spoken: bool = False, turn=None) -> dict:
+        """`spoken`: a pessoa falou (não digitou). Se a voz dessa fala não foi conferida, ninguém é presumido o dono."""
         text = (text or "").strip()
         if not text:
             return {"felt": [], "refresh": False}
         a = self.agent
-        vec = a.embedder.embed([text], kind="query")[0]  # fora do cadeado (pode chamar o modelo de embeddings)
+        vec = a.embed_query(text)  # fora do cadeado (pode chamar o modelo de embeddings); None se ele não responder
         did = getattr(device, "id", "notebook")
+        if getattr(a, "tools", None) is not None:
+            a.tools.note_human(self._channel(device))  # uma pessoa falou: ferramentas fortes voltam a valer neste aparelho
         with a.lock:
+            voiceid = getattr(a, "voiceid", None)
+            if spoken and device is None and voiceid is not None and not self._voice_checked(did, turn):
+                voiceid.unverified_turn()  # falou pelo notebook e o áudio não chegou: não vale presumir que é o dono
             self.speaker_for(device)
             linker = self._linker(device)
             intro = linker.handle_text(text) if linker is not None else None  # "sou a Lari", "esse celular é meu"
@@ -227,6 +299,13 @@ class DeviceVoice:
             result = panel["result"]
         elif name == "buscar_internet":  # rede: sem o cadeado
             result = self._web_search(args)
+        elif (reg := getattr(self.agent, "tools", None)) is not None and name in reg.tools and name not in _BUILTIN:
+            from brain.tools import ToolContext  # rede, modelo de visão, câmeras: sem o cadeado (cada ferramenta pega o que precisa)
+
+            with self.agent.lock:
+                self.speaker_for(device)
+                ctx = ToolContext.from_agent(self.agent, device=device, channel=self._channel(device), source="voz", perception=perception, linker=linker)
+            result = reg.run(name, args, ctx).text
         elif name == "olhar":  # o modelo de visão demora: sem o cadeado (o look() segura só o que precisa)
             with self.agent.lock:
                 self.speaker_for(device)

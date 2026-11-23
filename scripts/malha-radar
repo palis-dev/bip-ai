@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Radar de malha: quem a placa LoRa (Heltec V3 com Meshtastic) ouve a partir de casa. O Bip avisa em voz alta
+# quando aparece um nó novo. Sem argumentos, fica ouvindo pela USB; --uma-vez copia o que a placa já ouviu e sai;
+# --relatorio só mostra o que já foi anotado; --help lista o resto (Wi‑Fi, Bluetooth, mudo).
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+PY="$ROOT/.venv/bin/python"
+[ -x "$PY" ] || { echo "ambiente não encontrado; rode ./scripts/fix_env.sh"; exit 1; }
+"$PY" -c "import meshtastic" 2>/dev/null || { echo "instalando meshtastic (a biblioteca da placa LoRa)…"; "$PY" -m pip install -q "meshtastic>=2.5" || true; }
+exec "$PY" -m brain.mesh.radar "$@"

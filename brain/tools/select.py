@@ -47,7 +47,19 @@ CUES: dict[str, re.Pattern] = {
     "mostrar": _rx("mostra", "na tela", "receita", "passo a passo", "cartao", "exibe", "me ve "),
     "gerar_imagem": _rx("desenh", "cria(?:r)? (?:uma |um )?(?:imagem|ilustra|figura)", "gera(?:r)? (?:uma |um )?(?:imagem|ilustra)",
                         "ilustra", "pinta"),
+    "mostrar_visao": _rx("na (?:sua|tua) frente", "o que (?:voce|vc|tu|ce) (?:ta|esta|tas) (?:vendo|enxergando)", "mostra o que (?:voce|vc|tu|ce)",
+                         "(?:voce|vc|ce) (?:ta|esta) (?:me )?vendo"),
+    "atividades": _rx("atividade", "(?:ainda|ja) (?:esta |ta )?(?:procurando|achou)", "para de procurar", "pode parar", "o que (?:voce|vc|ce) (?:ta|esta) fazendo"),
+    "malha": _rx("malha", "meshtastic", "lora", "pelo radio", "no radio", "radioamador", "\\bnos?\\b (?:da|na) (?:malha|rede)", "repetidora"),
+    "radar": _rx("radar", "tem (?:alguem|gente) (?:n[ao]s?|em|la|aqui|ai)\\b", "alguem (?:em casa|se mexendo|andando)", "sinal do wi-?fi"),
+    "camera": _rx("camera"),  # só a palavra: "quintal"/"portão" levariam à nuvem conversas que nada têm com as câmeras
+    # vigias das câmeras: "fique de olho", "vigia a sala", "quais gatos usaram a caixa?", "o que você já viu pelas câmeras?"
+    "vigia": _rx("vigi", "(?:fi(?:que|ca|car)|de) olho", "monitor", "relatorio", "memoriz", "usaram", "usou a caixa",
+                 "(?:ja )?viu pelas? camera", "quem (?:passou|entrou|apareceu)", "tod[ao]s? (?:as |os )?(?:noite|manha|tarde|madrugada|dia)",
+                 "a noite (?:toda|inteira)", "qualquer movimento", "quando (?:tiver|houver) movimento"),
     "arquivos": _rx("arquivo", "caderno", "anotaca", "escrev", "salva", "pasta", "documento", "\\.txt", "\\.md"),
+    "mapa_casa": _rx("planta", "mapa da casa", "comodo", "onde (?:fica|esta|estao|ficam|guard|deix)", "em que (?:comodo|quarto|lugar)",
+                     "quantos (?:comodos|quartos|banheiros)", "metros quadrados", "tamanho d[ao] (?:sala|quarto|cozinha|casa|banheiro)"),
 }
 # ferramentas que andam juntas (ler o resultado da busca; mostrar a receita que achou)
 COMPANIONS: dict[str, tuple[str, ...]] = {

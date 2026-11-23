@@ -35,7 +35,7 @@ RECENCY_HALF_LIFE_DAYS = 45.0
 @dataclass
 class RecallResult:
     query: str
-    query_vec: np.ndarray
+    query_vec: np.ndarray | None  # None: o embedder não respondeu (a busca seguiu só pelas palavras)
     facts: list[RetrievedFact] = field(default_factory=list)
     documents: list[RetrievedDocument] = field(default_factory=list)
     episodes: list[RetrievedEpisode] = field(default_factory=list)
@@ -81,23 +81,29 @@ class Recall:
         self.embedder = embedder
         self.s = settings
         self.kb = kb or KnowledgeBase(store, embedder, settings)
+        self.vector_ok = True  # False: os vetores do banco são de outro embedder (brain/memory/reindex.py) — só busca por palavras
 
     def recall(self, query: str, *, session_id: str | None = None, now: datetime | None = None, top_k: int | None = None,
                speaker: Entity | None = None) -> RecallResult:
         now = now or datetime.now(timezone.utc)
         top_k = top_k or self.s.recall_top_k
-        qv = self.embedder.embed([query], kind="query")[0]
+        qv = None
+        if self.vector_ok:
+            try:
+                qv = self.embedder.embed([query], kind="query")[0]
+            except Exception:  # noqa: BLE001 - embeddings fora do ar (rede, OpenAI): a conversa segue, só com a busca por palavras
+                qv = None
         mentions = detect_entities(query, self.store, speaker=speaker)
         result = RecallResult(query=query, query_vec=qv, mentions=mentions, speaker=speaker)
 
         # --- fatos ----------------------------------------------------------------
-        vec_hits = self.store.search_facts_vector(qv, top_n=top_k * 4)
+        vec_hits = self.store.search_facts_vector(qv, top_n=top_k * 4) if qv is not None else []
         lex_hits = self.store.search_facts_text(query, top_n=top_k * 2)
         sims = {fid: max(0.0, s) for fid, s in vec_hits}
         lex = dict(lex_hits)
         rankings = [[f for f, _ in vec_hits], [f for f, _ in lex_hits]]
         for eid in mentions.ids:  # fatos das pessoas citadas: entram na disputa
-            ent_hits = self.store.search_facts_vector(qv, top_n=top_k, entity_id=eid)
+            ent_hits = self.store.search_facts_vector(qv, top_n=top_k, entity_id=eid) if qv is not None else []
             rankings.append([f for f, _ in ent_hits])
             for fid, s in ent_hits:
                 sims[fid] = max(sims.get(fid, 0.0), max(0.0, s))
@@ -129,7 +135,7 @@ class Recall:
             self.store.touch_facts([r.fact.id for r in result.facts if r.fact.id is not None])
 
         # --- histórias ---------------------------------------------------------------
-        dvec = self.store.search_documents_vector(qv, top_n=6)
+        dvec = self.store.search_documents_vector(qv, top_n=6) if qv is not None else []
         dlex = self.store.search_documents_text(query, top_n=6)
         dfused = _rrf([[d for d, _ in dvec], [d for d, _ in dlex]])
         if dfused:
@@ -152,7 +158,7 @@ class Recall:
             result.documents = rd[:3]
 
         # --- conversas antigas parecidas (fora da sessão atual) ----------------------
-        ep_hits = self.store.search_episodes_vector(qv, top_n=3, exclude_session=session_id)
+        ep_hits = self.store.search_episodes_vector(qv, top_n=3, exclude_session=session_id) if qv is not None else []
         if ep_hits:
             eps = {e.id: e for e in self.store.get_episodes([i for i, _ in ep_hits])}
             result.episodes = [RetrievedEpisode(episode=eps[i], score=s) for i, s in ep_hits if i in eps and s >= 0.5]

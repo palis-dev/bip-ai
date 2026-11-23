@@ -1,0 +1,4 @@
+three.js 0.187.0 (r187) — https://github.com/mrdoob/three.js — licença MIT (ver LICENSE).
+Arquivos copiados sem alteração do pacote npm `three@0.187.0`: build/three.module.js, build/three.core.js e os
+módulos de examples/jsm/ listados em addons/ (mesma árvore de pastas). Usados só pela tela Casa 3D (static/mapa3d/).
+Para atualizar: `npm pack three@<versão>` e copie os mesmos arquivos.

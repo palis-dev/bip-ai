@@ -883,6 +883,19 @@ class MemoryStore:
             rows = self.conn.execute("SELECT id, entity_id, embedding FROM voices WHERE engine=? ORDER BY id", (engine,)).fetchall()
         return [(int(r["id"]), int(r["entity_id"]), _unblob(r["embedding"])) for r in rows]  # type: ignore[misc]
 
+    def voice_samples(self, engine: str | None = None) -> list[tuple[int, int, str, np.ndarray]]:
+        """Como `list_voices`, com a origem de cada amostra: (id, entity_id, source, embedding)."""
+        if engine is None:
+            rows = self.conn.execute("SELECT id, entity_id, source, embedding FROM voices ORDER BY id").fetchall()
+        else:
+            rows = self.conn.execute("SELECT id, entity_id, source, embedding FROM voices WHERE engine=? ORDER BY id", (engine,)).fetchall()
+        return [(int(r["id"]), int(r["entity_id"]), str(r["source"] or ""), _unblob(r["embedding"])) for r in rows]  # type: ignore[misc]
+
+    def delete_voice(self, voice_id: int) -> bool:
+        with self.conn:
+            cur = self.conn.execute("DELETE FROM voices WHERE id=?", (voice_id,))
+        return cur.rowcount > 0
+
     def count_voices(self, entity_id: int | None = None) -> int:
         if entity_id is None:
             return self.conn.execute("SELECT COUNT(*) FROM voices").fetchone()[0]
@@ -908,17 +921,20 @@ class MemoryStore:
             self.conn.execute("DELETE FROM voices WHERE id=?", (row["id"],))
         return True
 
-    def match_voice(self, embedding: np.ndarray, *, engine: str | None = None, top: int = 3) -> list[tuple[int, float]]:
+    def match_voice(self, embedding: np.ndarray, *, engine: str | None = None, top: int = 3,
+                    skip: set[int] | None = None) -> list[tuple[int, float]]:
         """Pessoas mais parecidas com a voz: (entity_id, similaridade) em ordem decrescente.
         A pontuação de cada pessoa é a média entre a melhor amostra e o centróide das amostras dela
-        (robusto a uma amostra ruim e a poucas amostras)."""
+        (robusto a uma amostra ruim e a poucas amostras). `skip`: ids de amostras que ficam fora da conta."""
         voices = self.list_voices(engine)
         if not voices:
             return []
         vec = np.asarray(embedding, dtype=np.float32).reshape(-1)
         vec = vec / (float(np.linalg.norm(vec)) or 1.0)
         by: dict[int, list[np.ndarray]] = {}
-        for _, eid, emb in voices:
+        for vid, eid, emb in voices:
+            if skip and vid in skip:
+                continue
             if emb.shape[0] == vec.shape[0]:
                 by.setdefault(eid, []).append(emb)
         scores: list[tuple[int, float]] = []

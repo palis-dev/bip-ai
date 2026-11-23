@@ -80,6 +80,7 @@ class FaceLink:
         self.last_pong: dict = {}
         self._last_rx = 0.0
         self._rejected: set[str] = set()
+        self.probing: str | None = None  # a porta que a sonda está olhando agora (quem reserva uma porta espera por isto)
         self._events: deque[dict] = deque(maxlen=100)
         # estado desejado: reenviado inteiro quando a placa (re)conecta
         self._expr = ("neutro", 0.6)
@@ -89,6 +90,7 @@ class FaceLink:
         self._look = (0.0, 0.0)
         self._seen = False
         self._sleep = False
+        self._fx: dict[str, bool] = {}  # efeitos por cima da expressão (as nuvens do alarme de gás)
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         if start:
@@ -144,6 +146,12 @@ class FaceLink:
         if r:
             self.react(*r)
 
+    def fx(self, name: str, on: bool) -> None:
+        """Um efeito por cima da expressão. Hoje só `gas`: nuvens subindo pela tela enquanto o alarme de gás durar."""
+        if bool(on) != self._fx.get(name, False):
+            self._fx[name] = bool(on)
+            self._send({"cmd": "fx", "name": name, "on": bool(on)})
+
     def sleep(self, on: bool) -> None:
         self._sleep = on
         self._send({"cmd": "sleep", "on": on})
@@ -186,6 +194,8 @@ class FaceLink:
             self._send({"cmd": "talk", "on": True})
         if self._sleep:
             self._send({"cmd": "sleep", "on": True})
+        for name, on in self._fx.items():
+            self._send({"cmd": "fx", "name": name, "on": on})
         self._send({"cmd": "ping", "seen": self._seen})
 
     def rejected_ports(self) -> set[str]:
@@ -207,6 +217,17 @@ class FaceLink:
         return [p for p in present if p not in self._rejected]
 
     def _probe(self, port: str):
+        """A sonda de uma porta. Marca `probing` ANTES de conferir o `exclude`: quem reserva a porta (`brain/boards/usb.py`)
+        põe em `exclude` e espera `probing` soltar; porta reservada no meio da varredura não é aberta nem rejeitada."""
+        self.probing = port
+        try:
+            if port in self.exclude:
+                return None, None
+            return self._probe_open(port)
+        finally:
+            self.probing = None
+
+    def _probe_open(self, port: str):
         """Abre a porta e espera o hello do rosto (a placa reinicia ao abrir: o hello do boot ou o da pergunta)."""
         try:
             ser = self._opener(port, self.baud)
@@ -305,8 +326,9 @@ class FaceLink:
                 self._drop()
 
 
-def build_face(settings: "Settings") -> tuple[FaceLink | None, str]:
-    """O rosto pela configuração: `ROBO_FACE_PORT=auto` (procura sozinho) | caminho da porta | `off`."""
+def build_face(settings: "Settings", exclude: tuple[str, ...] | list[str] = ()) -> tuple[FaceLink | None, str]:
+    """O rosto pela configuração: `ROBO_FACE_PORT=auto` (procura sozinho) | caminho da porta | `off`. `exclude`: portas
+    de outras placas que ele nunca abre (a da malha LoRa)."""
     port = (getattr(settings, "face_port", "auto") or "auto").strip()
     if not getattr(settings, "face_enabled", True) or port.lower() in ("off", "nao", "não", "0", "false"):
         return None, "rosto: desligado"
@@ -314,7 +336,7 @@ def build_face(settings: "Settings") -> tuple[FaceLink | None, str]:
         import serial  # type: ignore  # noqa: F401
     except ImportError:
         return None, "rosto: falta o pyserial (pip install pyserial)"
-    exclude = [settings.body_serial_port] if settings.body_serial_port else []
+    exclude = ([settings.body_serial_port] if settings.body_serial_port else []) + list(exclude)
     face = FaceLink(port, getattr(settings, "face_baud", 115200), exclude=exclude)
     where = "procurando na USB" if port == "auto" else f"em {port}"
     return face, f"rosto (ESP32 com tela redonda): {where}"

@@ -20,10 +20,11 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import json
+import posixpath
 import re
 import time
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 import httpx
 
@@ -37,6 +38,15 @@ BLOCKED = (
     (re.compile(r"^/api/selfcode/restart"), "reiniciar o Bip fica no painel"),
     (re.compile(r"^/api/(voice|brain/edit-agent)/(session|tool|event)"), "são rotas internas da voz (têm segredos da sessão)"),
     (re.compile(r"^/api/chat$"), "o Bip não conversa consigo mesmo por aqui"),
+    # placas: o corpo de todo pedido daqui passa pelo modelo e fica em `painel_auditoria` — a senha do Wi‑Fi não pode
+    (re.compile(r"^/api/boards/wifi"), "a senha do Wi‑Fi das placas só se digita no painel"),
+    (re.compile(r"^/api/boards/(usb|job)"), "gravar e configurar placa fica no painel, com você olhando"),
+    (re.compile(r"^/api/boards/[0-9a-f]{12}/forget"), "esquecer uma placa fica no painel"),
+    # câmeras: cadastrar e editar levam a chave de acesso no corpo; para ver e girar, a voz tem a ferramenta `camera`
+    (re.compile(r"^/api/cameras"), "o cadastro das câmeras (e a chave delas) fica no painel; para ver ou girar uma câmera, use `camera`"),
+    # malha LoRa: mandar pelo rádio e mudar quem é dono fica no painel; para ver a malha ou mandar recado, a voz tem `malha`
+    # (inteira: a leitura traz mensagens de desconhecidos pelo rádio, e só a ferramenta marca a conversa como "leu de fora")
+    (re.compile(r"^/api/malha"), "a malha fica no painel; por voz, use a ferramenta `malha`"),
 )
 
 # dicas de corpo das rotas principais (o OpenAPI do painel não descreve os corpos `dict`)
@@ -60,6 +70,8 @@ HINTS: tuple[tuple[str, str], ...] = (
     ("/api/selfcode", "GET estado · POST /intents {kind, title, description} (aplicar proposta só pelo painel)"),
     ("/api/affect", "GET sentimento percebido · POST /reset"),
     ("/api/home/devices", "GET aparelhos da casa; PUT/DELETE por id corrigem o dono ou esquecem o aparelho"),
+    ("/api/boards", "GET placas (ESP e sensores): online, função, cômodo, leitura · PUT /{id} corpo {name?, place?} troca o nome ou o cômodo "
+                    "(configurar placa nova, o Wi‑Fi das placas e esquecer uma placa: só no painel)"),
 )
 
 SYNONYMS = {  # português → palavras das rotas (que estão em inglês)
@@ -71,6 +83,8 @@ SYNONYMS = {  # português → palavras das rotas (que estão em inglês)
     "emoção": ("emotion", "affect"), "sentimento": ("affect", "emotion"), "aparelho": ("devices",), "aparelhos": ("devices",),
     "corpo": ("body",), "codigo": ("selfcode",), "código": ("selfcode",), "evolucao": ("evolution",), "evolução": ("evolution",),
     "busca": ("search",), "buscar": ("search",), "log": ("log",), "conversa": ("log",), "conversas": ("log",),
+    "placa": ("boards",), "placas": ("boards",), "sensor": ("boards",), "sensores": ("boards",), "esp": ("boards",),
+    "microcontrolador": ("boards",), "microcontroladores": ("boards",),
 }
 
 _UNDOABLE = ("/api/brain/facts", "/api/brain/people", "/api/brain/stories", "/api/brain/relations", "/api/profile")
@@ -144,8 +158,9 @@ def check_request(method: str, path: str) -> str | None:
     parts = urlsplit(path)
     if parts.scheme or parts.netloc:
         return "só rotas do próprio painel"
+    seen = posixpath.normpath(unquote(parts.path))  # como o servidor vai ler: sem %xx nem "/./" (senão "/api/boards/%77ifi" passava)
     for rx, why in BLOCKED:
-        if rx.search(parts.path):
+        if rx.search(parts.path) or rx.search(seen):
             return f"não posso fazer isso por aqui: {why}"
     return None
 

@@ -38,6 +38,36 @@ def place(canal: str) -> str:
     return PLACES.get(canal, f"em {canal}")
 
 
+def mesh_alert(sim: "Simulator", kind: str, text: str) -> None:
+    """O alarme também vai pelo rádio da malha para os donos, se eles escolheram este tipo (`brain/mesh/bridge.py`)."""
+    bridge = getattr(sim, "mesh", None)
+    if bridge is not None:
+        try:
+            bridge.alert(kind, text)
+        except Exception:  # noqa: BLE001 - o rádio nunca derruba o alarme
+            pass
+
+
+def speak_alert(sim: "Simulator", text: str, expression: str, *, urgent: bool = False) -> None:
+    """O Bip fala um aviso da casa (toque no metal, gás): no notebook quando ele fala, senão pelos aparelhos."""
+    sim.state.expression = expression
+    sim.state.subtitle = text
+    sim.out.put(("msg", f"[bold magenta]{escape(sim.s.robot_name)}>[/] {'🚨' if urgent else '😮'} {escape(text)}"))
+    if sim.body is not None:
+        try:
+            sim.body.perform(text, expression, intensity=1.0 if urgent else 0.8)
+        except Exception as exc:  # noqa: BLE001
+            sim.out.put(("msg", f"[dim]corpo: {escape(str(exc))}[/]"))
+    # os aparelhos da casa leem em voz alta só quando o notebook não fala (senão o Mac falaria duas vezes)
+    devices_speak = sim.realtime is None and isinstance(sim.tts, NullTTS)
+    sim._publish("anuncio", {"kind": "alarme" if urgent else "aviso", "text": text, "speak": devices_speak, "broadcast": True,
+                             "expression": expression})
+    if sim.realtime is not None:
+        sim.jobs.put(("line", "/falar " + text))
+    else:
+        sim.say(text)
+
+
 class TouchReactor:
     def __init__(self, sim: "Simulator", link: "TouchLink | None", *, hold_s: float = 10.0,
                  clock: Callable[[], float] = time.time, rng: random.Random | None = None) -> None:
@@ -127,29 +157,14 @@ class TouchReactor:
             return
         self.alarms += 1
         onde = place(canal)
+        mesh_alert(self.sim, "toque", f"alguém está segurando {onde}! Alarme ligado.")
         with self.sim.agent.lock:
             self.sim.agent.observe(f"alguém ficou segurando {onde}; o alarme foi acionado (sensor de toque)")
         self.sim.out.put(("msg", f"[bold red]🚨 toque contínuo {escape(onde)}: alarme[/]"))
         self._speak(self.rng.choice(ALARM_LINES).format(onde=onde), "alerta", urgent=True)
 
     def _speak(self, text: str, expression: str, *, urgent: bool = False) -> None:
-        sim = self.sim
-        sim.state.expression = expression
-        sim.state.subtitle = text
-        sim.out.put(("msg", f"[bold magenta]{escape(sim.s.robot_name)}>[/] {'🚨' if urgent else '😮'} {escape(text)}"))
-        if sim.body is not None:
-            try:
-                sim.body.perform(text, expression, intensity=1.0 if urgent else 0.8)
-            except Exception as exc:  # noqa: BLE001
-                sim.out.put(("msg", f"[dim]corpo: {escape(str(exc))}[/]"))
-        # os aparelhos da casa leem em voz alta só quando o notebook não fala (senão o Mac falaria duas vezes)
-        devices_speak = sim.realtime is None and isinstance(sim.tts, NullTTS)
-        sim._publish("anuncio", {"kind": "alarme" if urgent else "aviso", "text": text, "speak": devices_speak, "broadcast": True,
-                                 "expression": expression})
-        if sim.realtime is not None:
-            sim.jobs.put(("line", "/falar " + text))
-        else:
-            sim.say(text)
+        speak_alert(self.sim, text, expression, urgent=urgent)
 
     def _end(self) -> None:
         self.red_until = 0.0

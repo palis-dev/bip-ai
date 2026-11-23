@@ -86,6 +86,7 @@ class TouchLink:
         self.touching: set[str] = set()  # canais encostados agora
         self._rejected: set[str] = set()  # falou JSON (rosto, servos): não abre de novo enquanto estiver ligada
         self._retry_at: dict[str, float] = {}
+        self.probing: str | None = None  # a porta que a sonda está olhando agora (quem reserva uma porta espera por isto)
         self._events: deque[dict] = deque(maxlen=200)
         self._last_rx = 0.0
         self._stop = threading.Event()
@@ -115,13 +116,16 @@ class TouchLink:
         return sorted({p for pat in PORT_PATTERNS for p in glob.glob(pat)})
 
     def _face_allows(self, port: str) -> bool:
-        """O rosto escolhe primeiro: com ele em `auto`, só as portas que ele já recusou; com porta fixa, todas menos ela."""
+        """O rosto escolhe primeiro: com porta fixa, todas menos ela; conectado, todas menos a dele (ele parou de procurar);
+        procurando, só as que ele já recusou ou que estão no `exclude` dele (essas ele nunca abre)."""
         f = self.face
         if f is None:
             return True
         if f.port_cfg != "auto":
             return port != f.port_cfg
-        return port != f.port and port in f.rejected_ports()
+        if getattr(f, "connected", False):
+            return port != f.port
+        return port != f.port and (port in f.rejected_ports() or port in f.exclude)
 
     def _candidates(self) -> list[str]:
         if self.port_cfg != "auto":
@@ -132,6 +136,17 @@ class TouchLink:
         return [p for p in present if p not in self._rejected and self._retry_at.get(p, 0.0) <= now and self._face_allows(p)]
 
     def _probe(self, port: str):
+        """A sonda de uma porta. Marca `probing` ANTES de conferir o `exclude` (ver `FaceLink._probe`): porta reservada
+        no meio da varredura não é aberta, nem rejeitada, nem posta na espera."""
+        self.probing = port
+        try:
+            if port in self.exclude:
+                return None
+            return self._probe_open(port)
+        finally:
+            self.probing = None
+
+    def _probe_open(self, port: str):
         """Abre a porta e espera as linhas de valores da placa de toque."""
         try:
             ser = self._opener(port, self.baud)
@@ -228,7 +243,7 @@ class TouchLink:
                 self._drop()
 
 
-def build_touch(settings: "Settings", face: "FaceLink | None" = None) -> tuple[TouchLink | None, str]:
+def build_touch(settings: "Settings", face: "FaceLink | None" = None, exclude: tuple[str, ...] | list[str] = ()) -> tuple[TouchLink | None, str]:
     """A placa de toque pela configuração: `ROBO_TOUCH_PORT=auto` (procura sozinho) | caminho da porta | `off`."""
     port = (getattr(settings, "touch_port", "auto") or "auto").strip()
     if not getattr(settings, "touch_enabled", True) or port.lower() in ("off", "nao", "não", "0", "false"):
@@ -237,7 +252,7 @@ def build_touch(settings: "Settings", face: "FaceLink | None" = None) -> tuple[T
         import serial  # type: ignore  # noqa: F401
     except ImportError:
         return None, "toque no metal: falta o pyserial (pip install pyserial)"
-    exclude = [settings.body_serial_port] if settings.body_serial_port else []
+    exclude = ([settings.body_serial_port] if settings.body_serial_port else []) + list(exclude)
     link = TouchLink(port, getattr(settings, "touch_baud", 115200), exclude=exclude, face=face)
     where = "procurando na USB" if port == "auto" else f"em {port}"
     return link, f"toque no metal (porta/cerca): {where}"

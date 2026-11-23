@@ -255,3 +255,75 @@ def test_toque_command_simulates_and_reports(bip):
     assert "ALARME (cerca segurando)" in sim.touch.command("")
     sim.touch.command("parar")
     assert sim.state.expression == "neutro"
+
+
+# ---------------------------------------------------------------- portas: a sonda marcada e a vez do rosto
+
+
+def test_probe_marks_the_port_and_skips_an_excluded_one():
+    board = FakeTouchBoard(lines=('{"ev":"hello","fw":"bip-face/1.0"}',))
+    seen, opened = [], []
+
+    def opener(port, baud):
+        opened.append(port)
+        seen.append(link.probing)
+        return board
+
+    link = TouchLink("auto", opener=opener, ports=lambda: ["/dev/cu.usbmodem1"], probe_s=0.2, start=False)
+    assert link.probing is None
+    assert link._probe("/dev/cu.usbmodem1") is None  # noqa: SLF001
+    assert seen == ["/dev/cu.usbmodem1"] and link.probing is None and "/dev/cu.usbmodem1" in link._rejected  # noqa: SLF001
+    link.exclude.add("/dev/cu.usbmodem2")  # reservada no meio da varredura: não abre, não rejeita, não põe na espera
+    assert link._probe("/dev/cu.usbmodem2") is None and link.probing is None  # noqa: SLF001
+    assert opened == ["/dev/cu.usbmodem1"] and "/dev/cu.usbmodem2" not in link._rejected and "/dev/cu.usbmodem2" not in link._retry_at  # noqa: SLF001
+    good = TouchLink("auto", opener=lambda p, b: FakeTouchBoard(), probe_s=0.3, start=False)
+    assert good._probe("/dev/cu.usbmodem3") is not None and good.probing is None  # noqa: SLF001
+
+
+def test_touch_opens_another_port_while_the_real_face_is_connected():
+    """Com o rosto conectado ele não procura mais: a placa de toque plugada depois nunca seria "recusada" por ele."""
+    from brain.body import FaceLink
+    from brain.boards.fake import FakeNodeBoard, fake_opener
+
+    boards = {"/dev/cu.usbmodem1": FakeNodeBoard(kind="rosto")}
+    face = FaceLink("auto", opener=fake_opener(boards), ports=lambda: sorted(boards), hello_timeout_s=0.4, scan_s=0.05)
+    link = None
+    try:
+        assert _wait(lambda: face.connected)
+        boards["/dev/cu.usbmodem2"] = FakeNodeBoard(kind="toque")
+        link = TouchLink("auto", opener=fake_opener(boards), ports=lambda: sorted(boards), face=face, probe_s=0.5, scan_s=0.05)
+        assert _wait(lambda: link.connected) and link.port == "/dev/cu.usbmodem2"
+        assert face.rejected_ports() == set()  # o rosto nem olhou para ela: a regra antiga esperava isso para sempre
+        assert face.connected and boards["/dev/cu.usbmodem1"].opens == 1  # e a porta do rosto não foi tocada
+        assert "/dev/cu.usbmodem2" in face.exclude
+    finally:
+        if link is not None:
+            link.close()
+        face.close()
+    fixed = FaceLink("/dev/cu.usbmodem1", start=False)  # rosto com porta fixa: todas menos a dele
+    other = TouchLink("auto", face=fixed, start=False)
+    assert other._face_allows("/dev/cu.usbmodem2") and not other._face_allows("/dev/cu.usbmodem1")  # noqa: SLF001
+
+
+def test_touch_reconnects_to_a_port_the_face_was_told_to_skip():
+    """O toque põe a porta no `exclude` do rosto, e isso a apaga das recusadas dele: sem a regra nova, ao cair o cabo o
+    toque nunca mais voltava para a própria porta."""
+    from brain.body import FaceLink
+    from brain.boards.fake import FakeNodeBoard, fake_opener
+
+    port = "/dev/cu.usbmodem9"
+    boards = {port: FakeNodeBoard(kind="toque")}
+    face = FaceLink("auto", opener=fake_opener(boards), ports=lambda: sorted(boards), hello_timeout_s=0.2, scan_s=0.05)
+    link = TouchLink("auto", opener=fake_opener(boards), ports=lambda: sorted(boards), face=face, probe_s=0.5, scan_s=0.05)
+    try:
+        assert _wait(lambda: link.connected)  # só depois de o rosto recusar a porta
+        assert boards[port].opens == 2 and port in face.exclude
+        assert _wait(lambda: face.rejected_ports() == set())  # o `exclude` tirou a porta das recusadas do rosto
+        boards[port].close()  # o cabo falha: o toque cai…
+        assert _wait(lambda: boards[port].opens == 3 and link.connected)  # …e volta sozinho
+        assert [e["ev"] for e in link.events() if e["ev"] in ("conectado", "desconectado")] == ["conectado", "desconectado", "conectado"]
+        time.sleep(0.2)
+        assert boards[port].opens == 3  # o rosto continua sem abri-la
+    finally:
+        link.close()
+        face.close()

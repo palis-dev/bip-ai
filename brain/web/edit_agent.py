@@ -474,7 +474,7 @@ def run_text_turn(agent: Agent, text: str, focus: Focus, history: list[dict] | N
         for h in (history or [])[-6:]:
             msgs.append({"role": h.get("role", "user"), "content": str(h.get("content", ""))[:500]})
         msgs.append({"role": "user", "content": text})
-        res = agent.local.chat(msgs, json_mode=True, max_tokens=500, temperature=0.1)
+        res = agent.models.chat("painel.editar", msgs, json_mode=True, max_tokens=500, temperature=0.1)
         data = extract_json(res.text)
         if isinstance(data, dict) and isinstance(data.get("acoes"), list):
             actions = [x for x in data["acoes"] if isinstance(x, dict) and x.get("ferramenta") in TOOL_NAMES]

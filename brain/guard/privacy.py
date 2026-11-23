@@ -11,6 +11,7 @@ Regras:
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass, field
 
 from brain.memory.models import Entity, RetrievedFact
@@ -53,14 +54,29 @@ def _role_token(entity: Entity, used: set[str]) -> str:
     return token
 
 
+_MARKS = "\u0300-\u036f"  # acentos soltos (texto decomposto em NFD)
+
+
 def _replace_names(text: str, names: list[tuple[str, str]]) -> str:
-    """names: [(nome_real, token)] — substitui com fronteira de palavra, ignorando caixa/acento."""
+    """names: [(nome_real, token)] — substitui com fronteira de palavra, ignorando caixa e acento ("Antonio" casa com
+    "Antônio"). Nome de até 2 letras (Zé, Dé) continua exigindo a grafia exata: "de"/"do" não podem virar pessoa."""
+    text = unicodedata.normalize("NFD", text)
     for real, token in sorted(names, key=lambda p: -len(p[0])):
         if len(real) < 2:
             continue
-        pattern = re.compile(rf"(?<!\w){re.escape(real)}(?!\w)", re.IGNORECASE)
-        text = pattern.sub(token, text)
-    return text
+        base = fold_text(real)
+        if len(base) >= 3:
+            body = "".join(re.escape(c) + (f"[{_MARKS}]*" if c.isalpha() else "") for c in base)
+        else:
+            body = re.escape(unicodedata.normalize("NFD", real))
+        text = re.compile(rf"(?<![\w{_MARKS}]){body}(?![\w{_MARKS}])", re.IGNORECASE).sub(token, text)
+    return unicodedata.normalize("NFC", text)
+
+
+def anonymize(text: str, names: list[str], token: str = "[PESSOA]") -> str:
+    """Um texto solto (a pergunta feita a uma câmera, o objeto procurado) pronto para sair de casa: todo nome conhecido vira
+    `token` e CPF, telefone, e-mail e cartão são mascarados. Sem mapa de volta: a resposta não traz nomes."""
+    return scrub_pii(_replace_names(text or "", [(n, token) for n in names if n]))
 
 
 def minimize_for_cloud(

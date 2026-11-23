@@ -1,0 +1,61 @@
+{
+  "fw": "bip-node/1.0",
+  "fonte_sha256": "598dc27f6a75fa58994cfe53b95d3e892e182efe0241cbd509f6d76a5063c3cc",
+  "feito_em": "2026-11-12T15:34:29",
+  "envs": {
+    "esp32s3": {
+      "label": "ESP32‑S3",
+      "chips": [
+        "ESP32-S3"
+      ],
+      "flash_min_mb": 4,
+      "baud": 460800,
+      "args": [
+        "--flash-mode",
+        "dio",
+        "--flash-freq",
+        "80m",
+        "--flash-size",
+        "4MB"
+      ],
+      "partes": [
+        {
+          "offset": "0x0",
+          "arquivo": "esp32s3/bootloader.bin",
+          "sha256": "66cf6c060fc857c8ea6d6812aab8e9b27448431846426218b6fb81526b31e564"
+        },
+        {
+          "offset": "0x8000",
+          "arquivo": "esp32s3/partitions.bin",
+          "sha256": "0a8b5720e7b77ff11f1462458c3a509dee79224e5279898f26d6a2e3ae0517b7"
+        },
+        {
+          "offset": "0xe000",
+          "arquivo": "esp32s3/boot_app0.bin",
+          "sha256": "f94c5d786a7a8fab06ac5d10e33bf37711a6697636dc037559ea19cc410a17f0"
+        },
+        {
+          "offset": "0x10000",
+          "arquivo": "esp32s3/firmware.bin",
+          "sha256": "9cb976742c1581a8a1e608f558a2880041744e571f5ad809813f869f1164ca59"
+        }
+      ]
+    },
+    "esp8266": {
+      "label": "ESP8266 (NodeMCU / D1 mini)",
+      "chips": [
+        "ESP8266"
+      ],
+      "flash_min_mb": 4,
+      "baud": 460800,
+      "args": [],
+      "partes": [
+        {
+          "offset": "0x0",
+          "arquivo": "esp8266/firmware.bin",
+          "sha256": "fbee81472ddff703307e1d8801f6c17e813cae3bd24819961d36dffdbaff8d33"
+        }
+      ]
+    }
+  }
+}

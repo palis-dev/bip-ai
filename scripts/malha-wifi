@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# Liga o Wi‑Fi da placa LoRa (Heltec com Meshtastic): é por ele que vai a voz do microfone para o Bip (segurar o botão
+# da placa por 2 s). Pergunta o nome da rede e a senha aqui no terminal — a senha não aparece na tela, não passa pela
+# linha de comando de nenhum programa e só fica gravada na própria placa. Com o Bip ligado, ele solta a porta USB enquanto
+# isto roda.
+#
+#   ./scripts/malha-wifi            liga (pergunta a rede e a senha)
+#   ./scripts/malha-wifi --desligar desliga o Wi‑Fi da placa (o Bluetooth dela volta)
+#
+# Atenção: no ESP32 o Meshtastic desliga o Bluetooth enquanto o Wi‑Fi está ligado — o app do celular passa a falar
+# com a placa pelo Wi‑Fi (ou pelo cabo), não pelo Bluetooth. A placa só enxerga redes de 2,4 GHz.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+PY="$ROOT/.venv/bin/python"
+"$PY" -c "import meshtastic" 2>/dev/null || { echo "falta a biblioteca meshtastic: $PY -m pip install -e '.[malha]'"; exit 1; }
+exec "$PY" - "$@" <<'PYEOF'
+import getpass
+import json
+import os
+import sys
+import time
+import urllib.request
+
+from brain.mesh.radar import RadarError, find_heltec
+
+BIP = os.environ.get("ROBO_MESH_BIP_URL", "http://127.0.0.1:8765")
+
+
+def bip(path: str, body: dict) -> bool:
+    req = urllib.request.Request(BIP + path, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+    try:
+        urllib.request.urlopen(req, timeout=3).read()
+        return True
+    except OSError:
+        return False
+
+
+try:  # este script chegou pela entrada padrão: as perguntas leem do terminal
+    sys.stdin = open("/dev/tty")
+except OSError:
+    pass
+off = "--desligar" in sys.argv[1:]
+ssid = psk = ""
+if not off:
+    ssid = input("Nome da rede Wi‑Fi (2,4 GHz): ").strip()
+    if not ssid:
+        sys.exit("sem nome de rede, nada mudou")
+    if len(ssid.encode()) > 32:
+        sys.exit("o nome da rede tem mais de 32 bytes: o Wi‑Fi não aceita")
+    psk = getpass.getpass("Senha da rede: ")
+    if not 8 <= len(psk) <= 63:
+        sys.exit("a senha do Wi‑Fi (WPA2) tem de 8 a 63 letras: nada mudou")
+
+try:
+    port = find_heltec()
+except RadarError as exc:
+    sys.exit(str(exc))
+paused = bip("/api/malha/pausar", {"segundos": 120})  # só agora: enquanto você digitava, o Bip seguia com a placa
+if paused:
+    time.sleep(2)
+try:
+    from meshtastic.serial_interface import SerialInterface
+
+    iface = SerialInterface(port)
+    try:
+        net = iface.localNode.localConfig.network
+        if off:
+            net.wifi_enabled = False
+        else:  # direto no campo, como texto: o --set do CLI imprime a senha e estraga senhas que parecem número
+            net.wifi_enabled, net.wifi_ssid, net.wifi_psk = True, ssid, psk
+        iface.localNode.writeConfig("network")
+        time.sleep(1.0)
+    finally:
+        iface.close()
+    psk = ""
+    if off:
+        print("Wi‑Fi da placa desligado (ela reinicia; o Bluetooth volta).")
+    else:
+        time.sleep(15)  # a placa reinicia com a configuração nova
+        iface = SerialInterface(port)
+        try:
+            net = iface.localNode.localConfig.network
+            ok = net.wifi_enabled and net.wifi_ssid == ssid
+        finally:
+            iface.close()
+        if not ok:
+            sys.exit("a placa não ficou com a rede nova — tente de novo")
+        print(f"Pronto: a placa entra no Wi‑Fi \"{ssid}\" (uns 20 s). No painel › Malha aparece \"Wi‑Fi ligado\".")
+finally:
+    if paused:
+        bip("/api/malha/retomar", {})
+PYEOF

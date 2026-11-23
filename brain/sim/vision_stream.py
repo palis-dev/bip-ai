@@ -8,7 +8,7 @@ objetos, expressões, luz, o que mudou. O resultado vira a `Scene` do agente, qu
 
 Custo sob controle: só descreve quando a imagem mudou de verdade (diferença de quadros + presença) e
 respeita um intervalo mínimo; parado e sem ninguém, espaça muito; nunca roda enquanto o cérebro está
-respondendo (o Ollama atende um pedido por vez — a conversa tem prioridade). Imagens nunca saem de casa.
+respondendo (o Ollama atende um pedido por vez — a conversa tem prioridade). Estas imagens (os olhos do Bip) nunca saem de casa: `cena` é uma decisão trancada no roteador de modelos.
 """
 
 from __future__ import annotations
@@ -194,7 +194,7 @@ class VisionStream:
         t0 = time.perf_counter()
         agent.inflight += 1  # a evolução e outros trabalhos de fundo esperam; a conversa não (ela só fica atrás na fila do modelo)
         try:
-            res = agent.local.chat([{"role": "system", "content": "Você responde apenas JSON válido."}, image_message(prompt, jpeg)],
+            res = agent.models.chat("cena", [{"role": "system", "content": "Você responde apenas JSON válido."}, image_message(prompt, jpeg)],
                                    thinking=False, json_mode=True, max_tokens=self.s.vision_max_tokens, timeout_s=30.0)
         except Exception as exc:  # noqa: BLE001
             self.stats["erros"] += 1

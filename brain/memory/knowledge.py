@@ -336,12 +336,12 @@ class KnowledgeBase:
             if same:
                 self.store.confirm_fact(same[0].id, sources)  # type: ignore[arg-type]
                 return IngestResult("repetido", same[0])
+            vec = self.embedder.embed([text], kind="document")[0]  # antes de mexer no banco: se falhar, nada muda
             for old in current:
                 self.store.supersede_fact(old.id)  # type: ignore[arg-type]
             self.store.update_entity(subject.id, attributes={predicate: value} if value else None)  # type: ignore[arg-type]
             fact = Fact(id=None, layer=layer, text=text, kind=kind, entity_id=subject.id, importance=importance,
                         sensitivity=sensitivity, source_episode_ids=sources, predicate=predicate, value=value, mentions=mention_ids)
-            vec = self.embedder.embed([text], kind="document")[0]
             self.store.add_fact(fact, vec)
             return IngestResult("atualizado" if current else "inserido", fact)
 

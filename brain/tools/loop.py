@@ -62,6 +62,9 @@ def chat_with_tools(client, messages: list[dict], registry: ToolRegistry | None,
 
         said = [m["content"] for m in messages if m.get("role") == "user" and isinstance(m.get("content"), str)]
         names_wanted = pick_tools(*said[-2:])
+        watch = getattr(registry, "watch", None)
+        if watch is not None and said and "camera" not in names_wanted and watch.camera_for(said[-1]) is not None:
+            names_wanted.add("camera")  # falam de algo que uma câmera já viu ("me mostra a caixa de areia"): ela entra sem ser citada
         if not names_wanted:
             return client.chat(messages, **chat_kwargs), []
     specs = registry.specs(kind, ctx, names=names_wanted) if registry is not None else []

@@ -27,3 +27,14 @@ _backups/
 _to_delete/
 Claude outputs/
 *.tgz
+.ipynb_checkpoints/
+
+# Wi-Fi de casa do sensor de gás
+firmware/bip_gas/src/secrets.h
+# segredos da casa quando a memória fica dentro do repositório (ROBO_DB_PATH=data/memoria.db):
+# senha do Wi‑Fi das placas (wifi.json), chaves das placas (placas.json), aparelhos e certificados
+data/casa/
+# o que o radar de malha ouviu (nomes e posições de nós de outras pessoas)
+data/malha/
+# imagem de conferência do rosto no OLED (gerada por ./scripts/malha-firmware --rosto)
+firmware/bip_mesh/preview/rosto.png

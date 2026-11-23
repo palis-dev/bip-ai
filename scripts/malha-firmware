@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# O Meshtastic da placa LoRa (Heltec V3) com a tela do rosto do Bip. Ver firmware/bip_mesh/README.md.
+#
+#   ./scripts/malha-firmware            baixa o código do Meshtastic (se faltar), aplica a modificação e compila
+#   ./scripts/malha-firmware --gravar   …e grava só o programa na placa pela USB (a configuração dela fica)
+#   ./scripts/malha-firmware --rosto    só gera a imagem de conferência do rosto (firmware/bip_mesh/preview/rosto.png)
+#
+# Outra versão do Meshtastic:  MESHTASTIC_TAG=v2.7.27.xxxxxxx ./scripts/malha-firmware  (apague antes a pasta
+# firmware/bip_mesh/upstream.nosync). Se o código deles mudou onde a modificação encaixa, o aplicar.py para e diz onde.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+DIR="$ROOT/firmware/bip_mesh"
+UP="$DIR/upstream.nosync"   # .nosync: fora do iCloud (são centenas de MB de código e de compilação)
+TAG="${MESHTASTIC_TAG:-v2.7.26.54e0d8d}"
+ENV="heltec-v3"
+PY="$ROOT/.venv/bin/python"
+[ -x "$PY" ] || PY="python3"
+
+if [ "${1:-}" = "--rosto" ]; then
+  exec "$PY" "$DIR/preview/preview.py"
+fi
+
+PIO="${ROBO_BOARDS_PIO:-}"
+for c in "$(command -v pio 2>/dev/null || true)" "$HOME/.platformio/penv/bin/pio" "$HOME/Documents/palis-site/senha-hardware/.venv/bin/pio"; do
+  [ -n "$PIO" ] && break
+  [ -n "$c" ] && [ -x "$c" ] && PIO="$c"
+done
+[ -n "$PIO" ] || { echo "não achei o PlatformIO (pio). Instale, ou aponte com ROBO_BOARDS_PIO=/caminho/pio"; exit 1; }
+
+if [ ! -d "$UP/.git" ]; then
+  echo "baixando o Meshtastic $TAG…"
+  git clone --quiet --depth 1 --branch "$TAG" --recurse-submodules --shallow-submodules https://github.com/meshtastic/firmware.git "$UP"
+fi
+"$PY" "$DIR/aplicar.py" "$UP"
+(cd "$UP" && "$PIO" run -e "$ENV")
+
+BIN="$(ls -t "$UP/.pio/build/$ENV"/firmware-"$ENV"-*.bin 2>/dev/null | grep -v '\.factory\.bin$' | head -1 || true)"
+[ -n "$BIN" ] || { echo "compilou, mas não achei o firmware em $UP/.pio/build/$ENV"; exit 1; }
+echo "firmware pronto: $BIN"
+
+if [ "${1:-}" = "--gravar" ]; then
+  PORT="$(cd "$ROOT" && "$PY" -c 'from brain.mesh.radar import find_heltec; print(find_heltec())')"
+  ESPTOOL="$HOME/.platformio/packages/tool-esptool/esptool"
+  [ -x "$ESPTOOL" ] || ESPTOOL="$PY -m esptool"
+  # Com o Bip ligado, o rosto e o toque abrem as portas USB de tempos em tempos e estragam a gravação: pede a ele
+  # para reservar esta porta (o mesmo que o botão "identificar" da tela Placas). Sem o Bip ligado, não faz nada.
+  BIP="${ROBO_MESH_BIP_URL:-http://127.0.0.1:8765}"
+  # O Bip ligado conversa com a placa pela mesma porta: pede para ele soltá-la por 3 min (volta sozinho, ou no fim daqui)
+  if curl -s -m 3 -o /dev/null -X POST "$BIP/api/malha/pausar" -H 'Content-Type: application/json' -d '{"segundos":180}'; then
+    trap 'curl -s -m 3 -o /dev/null -X POST "$BIP/api/malha/retomar" -H "Content-Type: application/json" -d "{}" || true' EXIT
+    sleep 2
+  fi
+  if curl -s -m 3 -o /dev/null "$BIP/api/boards"; then
+    curl -s -m 5 -o /dev/null -X POST "$BIP/api/boards/usb/probe" -H 'Content-Type: application/json' -d "{\"port\":\"$PORT\"}" || true
+    for _ in $(seq 1 20); do
+      sleep 2
+      curl -s -m 3 "$BIP/api/boards/job" | grep -q '"status":"rodando"' || break
+    done
+  fi
+  echo "gravando em $PORT (só o programa, em 0x10000; a configuração da placa fica)…"
+  # shellcheck disable=SC2086
+  $ESPTOOL --chip esp32s3 --port "$PORT" --baud 460800 write-flash 0x10000 "$BIN"
+fi

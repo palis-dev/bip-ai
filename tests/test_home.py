@@ -176,6 +176,8 @@ def test_access_levels_and_home_network():
     assert access_level("/api/state", "POST") == "owner"
     assert access_level("/painel", "GET") == "owner"
     assert access_level("/api/selfcode/proposals/1/approve", "POST") == "owner"
+    assert all(access_level(p, m) == "owner" for m, p in (("GET", "/api/boards"), ("PUT", "/api/boards/wifi"), ("POST", "/api/boards/usb/setup"),
+                                                          ("GET", "/api/boards/job"), ("POST", "/api/boards/5ce522750714/forget")))  # placas: só do dono
     for ip in ("192.168.0.20", "10.0.0.7", "172.20.1.2", "127.0.0.1", "fe80::1", "fd00::5", "::ffff:192.168.1.4", "testclient"):
         assert is_home_network(ip), ip
     for ip in ("8.8.8.8", "200.147.67.142", "2001:4860:4860::8888", None, "evil.example"):
@@ -729,3 +731,157 @@ def test_device_voice_web_search_is_public_only(home, monkeypatch):
     assert "exemplo.com" in voice.tool("buscar_internet", {"consulta": "previsão do tempo em BH"}, dev)["result"]
     assert "recusada" in voice.tool("buscar_internet", {"consulta": "o que a Lari gosta"}, dev)["result"]  # nome da família não sai
     assert seen == ["previsão do tempo em BH"]
+
+
+# =============================================================================== a voz de cada fala (quem fala, sem presumir o dono)
+class TagVoice:
+    """Motor de voz falso: a 'voz' de cada fala é o vetor que o teste escolher."""
+
+    name, dim, threshold = "fake:voz", 128, 0.55
+
+    def __init__(self):
+        self.voice: np.ndarray | None = None
+
+    def embed(self, audio, sr):
+        return None if self.voice is None else self.voice.copy()
+
+
+def _near(base: np.ndarray, cos: float, seed: int) -> np.ndarray:
+    r = _vec(500 + seed)
+    r = r - float(r @ base) * base
+    r /= np.linalg.norm(r)
+    return (cos * base + np.sqrt(1 - cos * cos) * r).astype(np.float32)
+
+
+def _speech_wav(seconds=2.0, rate=16000) -> bytes:
+    """`seconds` de fala (ruído) entre dois silêncios, como o app manda no fim de cada fala."""
+    quiet = np.zeros(rate // 2, dtype=np.float32)
+    x = np.concatenate([quiet, 0.2 * np.random.default_rng(3).normal(size=int(rate * seconds)).astype(np.float32), quiet])
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes((np.clip(x, -1, 1) * 32767).astype("<i2").tobytes())
+    return buf.getvalue()
+
+
+def _voices(agent, *people):
+    """Liga o reconhecimento de voz e guarda a voz apresentada por cada pessoa: devolve (motor, [voz de cada uma])."""
+    from brain.sim.voiceid import VoiceIdentifier
+
+    eng = TagVoice()
+    agent.voiceid = VoiceIdentifier(agent, eng, agent.s)
+    voices = []
+    for n, person in enumerate(people):
+        v = _vec(40 + n)
+        voices.append(v)
+        for i in range(3):
+            agent.store.add_voice(person.id, _near(v, 0.99, 10 * n + i), engine=eng.name, source="apresentacao")
+    return eng, voices
+
+
+WAV = {"Content-Type": "audio/wav"}
+
+
+def test_the_notebook_hears_each_spoken_turn_and_does_not_assume_the_owner(home):
+    agent, bus, ctx, app, _faces, lari = home
+    eng, (leo_voice,) = _voices(agent, agent.owner)
+    stranger = _near(leo_voice, 0.1, 1)
+    ctx.trusted_ips.add("testclient")  # o app aberto no próprio notebook
+    c = _client(app, open_app=False)
+    owner = agent.owner.name
+
+    # outra voz, fora da câmera, pergunta "quem sou eu?": antes o áudio nem chegava ao notebook e o Bip respondia como se fosse o dono
+    eng.voice = stranger
+    r = c.post("/api/voice/audio?turn=t1", content=_speech_wav(2.0), headers=WAV)
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["unknown"] and out["speaker"] is None and out["voice"]["decision"] == "desconhecido"
+    assert "NÃO é de ninguém que você conhece" in out["instructions"]  # a sessão fica sabendo antes de responder
+    ev = c.post("/api/voice/event", json={"role": "user", "text": "quem sou eu?", "spoken": True, "turn": "t1"}).json()
+    assert ev["speaker"] == "alguém" and "NÃO é de ninguém que você conhece" in ev["instructions"]
+    assert agent.store.recent_episodes(agent.session_id, 1)[0].speaker_id is None  # a fala não é atribuída ao dono
+    assert any(e["kind"] == "speaker" and e["data"]["speaker"]["unknown"] for e in bus.history)
+
+    # a voz do dono: reconhecida, e a sessão é avisada da troca
+    eng.voice = _near(leo_voice, 0.95, 2)
+    out = c.post("/api/voice/audio?turn=t2", content=_speech_wav(2.0), headers=WAV).json()
+    assert out["speaker"] == owner and not out["unknown"] and out["voice"]["decision"] == "conhecido" and owner in out["instructions"]
+    ev = c.post("/api/voice/event", json={"role": "user", "text": "e agora, quem sou eu?", "spoken": True, "turn": "t2"}).json()
+    assert ev["speaker"] == owner and agent.store.recent_episodes(agent.session_id, 1)[0].speaker_id == agent.owner.id
+    # mesma pessoa: nada a avisar
+    assert "instructions" not in c.post("/api/voice/audio?turn=t3", content=_speech_wav(2.0), headers=WAV).json()
+
+    # fala curta ("quem sou eu?") com outra voz logo depois: não herda o dono
+    eng.voice = stranger
+    out = c.post("/api/voice/audio?turn=t4", content=_speech_wav(0.7), headers=WAV).json()
+    assert out["unknown"] and out["voice"]["decision"] == "curto" and out["voice"]["outcome"] == "nao_conferida"
+    assert "NÃO conseguiu conferir quem está falando" in out["instructions"]
+
+    # falou, mas o áudio desta fala não chegou (e ninguém vinha falando há pouco): também não presume o dono
+    eng.voice = _near(leo_voice, 0.95, 2)
+    c.post("/api/voice/audio?turn=t5", content=_speech_wav(2.0), headers=WAV)
+    assert c.post("/api/voice/event", json={"role": "user", "text": "oi", "spoken": True, "turn": "t5"}).json()["speaker"] == owner
+    agent.voice_speaker.ts -= agent.s.voice_id_carry_s + 1
+    ev = c.post("/api/voice/event", json={"role": "user", "text": "quem sou eu?", "spoken": True, "turn": "t6"}).json()
+    assert ev["speaker"] == "alguém" and "NÃO conseguiu conferir" in ev["instructions"]
+
+    # a voz local (o notebook transcreve) confere a voz do mesmo jeito
+    heard = c.post("/api/hear", content=_speech_wav(2.0), headers=WAV).json()
+    assert heard["voice"]["decision"] == "conhecido" and agent.speaker.id == agent.owner.id and not agent.speaker_is_unknown
+
+    assert c.post("/api/voice/audio", content=b"RIFFxxxxWAVE", headers=WAV).status_code == 400
+    assert c.post("/api/voice/audio", content=b"", headers=WAV).status_code == 400
+
+
+def test_typed_text_and_no_voice_engine_keep_the_notebook_default(home):
+    agent, _bus, ctx, app, _faces, _lari = home
+    ctx.trusted_ips.add("testclient")
+    c = _client(app, open_app=False)
+    owner = agent.owner.name
+    # sem reconhecimento de voz instalado, falar pelo notebook continua valendo o padrão (não há como conferir)
+    assert c.post("/api/voice/event", json={"role": "user", "text": "oi", "spoken": True}).json()["speaker"] == owner
+    assert c.post("/api/voice/audio", content=_speech_wav(2.0), headers=WAV).json() == {"voice": None, "speaker": owner, "unknown": False}
+    # com ele, o que é DIGITADO no notebook continua sendo do dono; só a fala precisa da voz
+    _voices(agent, agent.owner)
+    assert c.post("/api/voice/event", json={"role": "user", "text": "oi de novo"}).json()["speaker"] == owner
+    assert c.post("/api/voice/event", json={"role": "user", "text": "e falando?", "spoken": True}).json()["speaker"] == "alguém"
+
+
+def test_an_unknown_voice_on_a_device_is_not_its_owner(home):
+    agent, _bus, ctx, app, faces, lari = home
+    eng, (leo_voice,) = _voices(agent, agent.owner)
+    stranger = _near(leo_voice, 0.1, 1)
+    c = _client(app)  # o celular da Lari, com a câmera desligada
+    dev = ctx.registry.list()[0]
+    ctx.registry.set_owner(dev.id, lari.id, "Lari", how="disse", gender="F")
+
+    # o Bip ainda não conhece a voz da Lari: uma voz que não bate com ninguém não desmente a dona do aparelho
+    eng.voice = stranger
+    out = c.post("/api/voice/audio?turn=a1", content=_speech_wav(2.0), headers=WAV).json()
+    assert out["speaker"] == "Lari" and not out["unknown"] and out["voice"]["decision"] == "desconhecido"
+
+    # conhecendo a voz dela: outra pessoa pegou o celular
+    lari_voice = _vec(77)
+    for i in range(2):
+        agent.store.add_voice(lari.id, _near(lari_voice, 0.99, 70 + i), engine=eng.name, source="apresentacao")
+    out = c.post("/api/voice/audio?turn=a2", content=_speech_wav(2.0), headers=WAV).json()
+    assert out["unknown"] and out["speaker"] is None and "a voz não é de ninguém que você conhece" in out["instructions"]
+    ev = c.post("/api/voice/event", json={"role": "user", "text": "quem sou eu?", "spoken": True, "turn": "a2"}).json()
+    assert ev["speaker"] == "alguém" and agent.voice_speaker.via == "aparelho:voz" and agent.voice_speaker.unknown
+    # painel por voz e afins: só o dono reconhecido — uma voz desconhecida não passa
+    assert agent.speaker_is_unknown
+
+    # a voz da Lari
+    eng.voice = _near(lari_voice, 0.95, 5)
+    out = c.post("/api/voice/audio?turn=a3", content=_speech_wav(2.0), headers=WAV).json()
+    assert out["speaker"] == "Lari" and c.post("/api/voice/event", json={"role": "user", "text": "oi", "spoken": True, "turn": "a3"}).json()["speaker"] == "Lari"
+    assert agent.voice_speaker.via == "aparelho:voz" and not agent.voice_speaker.unknown
+
+    # o rosto na câmera do aparelho continua mandando: a voz estranha com a Lari na frente da câmera é a Lari
+    eng.voice = stranger
+    c.post("/api/voice/audio?turn=a4", content=_speech_wav(2.0), headers=WAV)
+    _show(c, faces, _vec(1))
+    assert c.post("/api/voice/event", json={"role": "user", "text": "sou eu", "spoken": True, "turn": "a4"}).json()["speaker"] == "Lari"
+    assert agent.voice_speaker.via == "aparelho:câmera"

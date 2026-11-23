@@ -1,0 +1,139 @@
+#!/usr/bin/env bash
+# Refaz os binários prontos do bip-node, o firmware único das placas (firmware/bip_node/pronto/): compila para o
+# ESP32-S3 e o ESP8266 com o PlatformIO, copia os binários, confere e escreve o manifest.json com os SHA-256.
+# O Bip grava as placas a partir dessa pasta, só com o esptool (não compila nada): rode este script depois de mexer
+# em firmware/bip_node/src ou no platformio.ini, senão o painel avisa que o firmware pronto está mais antigo que o código.
+set -euo pipefail
+source "$(dirname "$0")/_env.sh"
+cd "$ROOT"
+PROJ="$ROOT/firmware/bip_node"
+PRONTO="$PROJ/pronto"
+NOVO="$PROJ/pronto.novo"
+[ -f "$PROJ/platformio.ini" ] || { echo "não achei $PROJ/platformio.ini"; exit 1; }
+
+# o PlatformIO: ROBO_BOARDS_PIO (ambiente ou .env), o PATH, a instalação padrão, o venv do senha-hardware
+acha_pio() {
+  local c="${ROBO_BOARDS_PIO:-}"
+  if [ -z "$c" ] && [ -f "$ROOT/.env" ]; then c="$(sed -n 's/^ROBO_BOARDS_PIO=//p' "$ROOT/.env" | tail -1)"; fi
+  c="${c%\"}"; c="${c#\"}"
+  if [ -n "$c" ] && [ "$c" != "auto" ]; then
+    c="${c/#\~/$HOME}"
+    [ -x "$c" ] && { echo "$c"; return 0; }
+    echo "ROBO_BOARDS_PIO aponta para $c, que não existe ou não é executável" >&2; return 1
+  fi
+  for c in "$(command -v pio 2>/dev/null || true)" "$(command -v platformio 2>/dev/null || true)" \
+           "$HOME/.platformio/penv/bin/pio" "$HOME/Documents/palis-site/senha-hardware/.venv.nosync/bin/pio"; do
+    if [ -n "$c" ] && [ -x "$c" ]; then echo "$c"; return 0; fi
+  done
+  echo "não achei o PlatformIO (pio). Instale (pip install platformio) ou aponte ROBO_BOARDS_PIO para ele no .env" >&2; return 1
+}
+PIO="$(acha_pio)" || exit 1
+PY="$ROOT/.venv/bin/python"
+[ -x "$PY" ] || PY="$(command -v python3)" || { echo "não achei Python 3 para escrever o manifesto"; exit 1; }
+
+# o pio roda com o Python dele: sem o PYTHONPATH do projeto. Nunca -t envdump (despeja o ambiente inteiro).
+roda_pio() { env -u PYTHONPATH "$PIO" "$@"; }
+echo ">> compilando o bip-node (ESP32-S3 e ESP8266) com $PIO"
+roda_pio run -d "$PROJ" -e esp32s3 -e esp8266
+# de onde o pio gravaria cada pedaço do S3 (offsets e o boot_app0.bin do framework); se falhar, valem os padrões
+roda_pio run -d "$PROJ" -e esp32s3 -t idedata >/dev/null 2>&1 || true
+
+case "$NOVO" in */firmware/bip_node/pronto.novo) rm -rf "$NOVO";; *) echo "caminho estranho: $NOVO"; exit 1;; esac
+trap 'rm -rf "$NOVO"' EXIT  # se algo falhar no meio, pronto/ fica como estava
+mkdir -p "$NOVO"
+"$PY" - "$PROJ" "$NOVO" "${PLATFORMIO_CORE_DIR:-$HOME/.platformio}" <<'PYEOF'
+import hashlib, json, re, shutil, sys
+from datetime import datetime
+from pathlib import Path
+
+proj, novo, core = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
+build = proj / ".pio.nosync" / "build"
+FATIA_APP_S3 = 0x1E0000  # app0 do min_spiffs.csv
+
+
+def erro(msg: str) -> None:
+    sys.exit(f"!! {msg}")
+
+
+m = re.search(r'#define\s+FW_VERSION\s+"([^"]+)"', (proj / "src" / "main.cpp").read_text(encoding="utf-8"))
+if not m:
+    erro("não achei #define FW_VERSION em src/main.cpp")
+fw = f"bip-node/{m.group(1)}"
+
+# ESP32-S3: os quatro pedaços, nos offsets em que o `pio run -t upload` os gravaria
+partes_s3 = [("0x0", build / "esp32s3" / "bootloader.bin"), ("0x8000", build / "esp32s3" / "partitions.bin"),
+             ("0xe000", core / "packages" / "framework-arduinoespressif32" / "tools" / "partitions" / "boot_app0.bin"),
+             ("0x10000", build / "esp32s3" / "firmware.bin")]
+ide = build / "esp32s3" / "idedata.json"
+if ide.is_file():
+    extra = json.loads(ide.read_text(encoding="utf-8")).get("extra") or {}
+    do_pio = {Path(i["path"]).name: hex(int(i["offset"], 16)) for i in extra.get("flash_images", [])}
+    do_pio["firmware.bin"] = hex(int(extra.get("application_offset", "0x10000"), 16))
+    for off, caminho in partes_s3:
+        if do_pio.get(caminho.name, off) != off:
+            erro(f"o pio gravaria {caminho.name} em {do_pio[caminho.name]}, não em {off}: acerte os offsets neste script")
+    for i in extra.get("flash_images", []):
+        if Path(i["path"]).name == "boot_app0.bin":
+            partes_s3[2] = ("0xe000", Path(i["path"]))
+partes_8266 = [("0x0", build / "esp8266" / "firmware.bin")]
+for _, caminho in partes_s3 + partes_8266:
+    if not caminho.is_file():
+        erro(f"faltou {caminho}")
+
+# os flags do manifesto têm de ser os do cabeçalho das imagens (byte 2 = modo; byte 3 = tamanho << 4 | frequência)
+cab = partes_s3[0][1].read_bytes()[:4]
+if cab[0] != 0xE9 or cab[2] != 2 or cab[3] != 0x2F:
+    erro(f"o bootloader do S3 não é dio/80m/4MB (cabeçalho {cab.hex()}): acerte platformio.ini ou os flags neste script")
+cab = partes_8266[0][1].read_bytes()[:4]
+if cab[0] != 0xE9 or cab[3] >> 4 != 4:
+    erro(f"o firmware do ESP8266 não é de 4 MB (cabeçalho {cab.hex()})")
+app = partes_s3[3][1].stat().st_size
+if app > FATIA_APP_S3:
+    erro(f"o app do S3 ({app} bytes) não cabe na fatia de {FATIA_APP_S3} bytes")
+for _, caminho in (partes_s3[3], partes_8266[0]):
+    if fw.encode() not in caminho.read_bytes():
+        erro(f"{caminho} não tem a versão {fw} dentro: compilação velha?")
+
+
+def copia(env: str, partes: list) -> list:
+    (novo / env).mkdir(parents=True, exist_ok=True)
+    out = []
+    for off, caminho in partes:
+        destino = novo / env / caminho.name
+        shutil.copyfile(caminho, destino)
+        out.append({"offset": off, "arquivo": f"{env}/{caminho.name}", "sha256": hashlib.sha256(destino.read_bytes()).hexdigest()})
+    return out
+
+
+# fonte_sha256: platformio.ini e tudo em src/, em ordem alfabética do caminho relativo (com /); para cada arquivo,
+# o caminho em UTF-8, um byte 0, o conteúdo, um byte 0. O Bip refaz esta conta para saber se pronto/ está em dia.
+fontes = sorted(["platformio.ini"] + [p.relative_to(proj).as_posix() for p in (proj / "src").rglob("*")
+                                     if p.is_file() and not any(n.startswith(".") for n in p.relative_to(proj).parts)])
+h = hashlib.sha256()
+for rel in fontes:
+    h.update(rel.encode("utf-8") + b"\0" + (proj / rel).read_bytes() + b"\0")
+
+manifesto = {
+    "fw": fw, "fonte_sha256": h.hexdigest(), "feito_em": datetime.now().isoformat(timespec="seconds"),
+    "envs": {
+        "esp32s3": {"label": "ESP32‑S3", "chips": ["ESP32-S3"], "flash_min_mb": 4, "baud": 460800,
+                    "args": ["--flash-mode", "dio", "--flash-freq", "80m", "--flash-size", "4MB"],
+                    "partes": copia("esp32s3", partes_s3)},
+        "esp8266": {"label": "ESP8266 (NodeMCU / D1 mini)", "chips": ["ESP8266"], "flash_min_mb": 4, "baud": 460800, "args": [],
+                    "partes": copia("esp8266", partes_8266)},
+    },
+}
+(novo / "manifest.json").write_text(json.dumps(manifesto, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+print(f">> {fw} · fontes {manifesto['fonte_sha256'][:12]}… ({len(fontes)} arquivos)")
+for env, e in manifesto["envs"].items():
+    for p in e["partes"]:
+        print(f"   {p['arquivo']:<26} {p['offset']:>8} {(novo / p['arquivo']).stat().st_size:>8} bytes  sha256 {p['sha256'][:12]}…")
+print(f"   app do ESP32-S3: {app} de {FATIA_APP_S3} bytes da fatia ({app * 100 // FATIA_APP_S3}%)")
+if app > FATIA_APP_S3 * 9 // 10:
+    print("   !! o app do S3 passou de 90% da fatia: está na hora de enxugar")
+PYEOF
+
+case "$PRONTO" in */firmware/bip_node/pronto) rm -rf "$PRONTO";; *) echo "caminho estranho: $PRONTO"; exit 1;; esac
+mv "$NOVO" "$PRONTO"
+echo ">> pronto: $PRONTO (manifest.json e os binários; entram no git junto com o código)"

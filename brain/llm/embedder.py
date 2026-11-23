@@ -50,8 +50,9 @@ class OpenAICompatEmbedder:
         doc_prefix: str = "",
         timeout_s: float = 60.0,
         batch_size: int = 32,
+        max_retries: int = 1,
     ) -> None:
-        self.client = OpenAI(base_url=base_url, api_key=api_key, timeout=timeout_s, max_retries=1)
+        self.client = OpenAI(base_url=base_url, api_key=api_key, timeout=timeout_s, max_retries=max_retries)
         self.model = model
         self.name = model
         self.dimensions = dimensions
@@ -125,6 +126,18 @@ class HashEmbedder:
 
 
 def build_embedder(s: Settings) -> OpenAICompatEmbedder:
+    if getattr(s, "embed_backend", "local") == "openai":
+        # embeddings pela OpenAI: nenhum modelo no computador. Sem os prefixos do EmbeddingGemma, e com prazo curto — isto roda
+        # a cada fala, antes da resposta
+        if not s.openai_api_key:
+            raise RuntimeError("ROBO_EMBED_BACKEND=openai precisa da OPENAI_API_KEY")
+        if not str(s.embed_model).startswith("text-embedding"):
+            raise RuntimeError(f"ROBO_EMBED_BACKEND=openai com ROBO_EMBED_MODEL={s.embed_model}: use text-embedding-3-small (ou -large)")
+        return OpenAICompatEmbedder(base_url=s.cloud_base_url, api_key=s.openai_api_key, model=s.embed_model,  # type: ignore[arg-type]
+                                    dimensions=s.embed_dimensions, timeout_s=6.0, batch_size=128, max_retries=0)
+    if getattr(s, "local_backend", "") == "vllm":
+        raise RuntimeError("o servidor vLLM do cérebro local não calcula embeddings: defina ROBO_EMBED_BACKEND=openai e "
+                           "ROBO_EMBED_MODEL=text-embedding-3-small (e reindexe: python -m brain.memory.reindex)")
     return OpenAICompatEmbedder(
         base_url=s.local_base_url,
         api_key=s.local_api_key,

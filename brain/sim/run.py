@@ -25,6 +25,7 @@ import queue
 import sys
 import threading
 import time
+from types import SimpleNamespace
 
 import numpy as np
 from rich.console import Console
@@ -38,12 +39,14 @@ from brain.core.agent import Agent, Reply, build_agent
 from brain.core.scheduler import BrainLoop, Priority, Task
 from brain.core.persona import EMOJI
 from brain.profile import Profile
-from brain.body import GESTURES, Body, build_body_driver, build_face, build_touch
+from brain.body import GESTURES, Body, build_body_driver, build_face, build_gas, build_touch
+from brain.mesh.link import build_mesh, mesh_ports, reserve_for
 from brain.body.poses import EMOTION_POSES
 from brain.sim.camera import FrameSource, list_cameras, open_camera, to_jpeg_b64
 from brain.sim.face_window import FaceRenderer, FaceState, FaceWindow
 from brain.sim.identity import IdentityLinker
 from brain.sim.perception import Perception, PerceptionEvent, build_engine
+from brain.sim.gas_alarm import GasReactor
 from brain.sim.touch_alarm import TouchReactor
 from brain.sim.realtime import RealtimeVoice
 from brain.sim.voice import STT, TTS, MacSayTTS, NullSTT, NullTTS, Recorder, Speech, build_stt, build_tts, microphone_available
@@ -65,6 +68,9 @@ teclas na janela: espaço = falar · m = mudo · o = olhar · d = depuração ·
 /postura emoção          postura de fundo do corpo (feliz, triste, irritado…) · /corpo estado dos 16 servos e do transporte (emulador/serial/tcp)
 /tela [expressão]        o rosto de verdade (ESP32 com a tela redonda): estado, ou uma reação rápida · /tela dormir · /tela acordar
 /toque [rapido|continuo|solto] [canal]  toque no metal (porta, cerca): estado, ou simula um toque · /toque parar encerra o alarme
+/gas [alarme|limpo] [local]  sensor de gás (ESP8266 pelo Wi‑Fi): estado, ou simula · /gas parar encerra o alarme
+/placas                  as placas da casa (ESP e sensores): quem está online, o que há na USB · placa nova: painel → Placas
+/radar                   radar de pessoas pelo Wi‑Fi: em que cômodos há movimento agora (o sinal das placas balança quando alguém passa)
 /sentimento              estado emocional percebido agora (voz + palavras + câmera) e o que o robô sente
 /evoluir                 roda um ciclo da auto-evolução agora · /evolucao mostra o que ele aprendeu sobre o próprio jeito
 /travar chave            trava algo para a evolução não mexer (humanity, verbosity, intelligence, traits, principles, rules, people) · /destravar chave
@@ -99,6 +105,7 @@ class Simulator:
     ) -> None:
         self.agent = agent
         self.perception = perception
+        agent.perception = perception  # os olhos do robô, para as ferramentas que mostram o que ele vê (brain/tools/cameras.py)
         self.camera = camera
         self.s = settings
         self.window = window
@@ -124,6 +131,11 @@ class Simulator:
         self.remote_voice: dict[str, dict] = {}
         # toque no metal (porta, cerca): rápido = aviso; contínuo = alarme com o rosto vermelho. Sem placa, /toque simula.
         self.touch = TouchReactor(self, None, hold_s=settings.touch_alarm_hold_s)
+        # sensor de gás (MQ num ESP8266, pelo Wi‑Fi): gás = alarme com o rosto vermelho. Sem sensor, /gas simula.
+        self.gas = GasReactor(self, None, hold_s=settings.gas_alarm_hold_s, repeat_s=settings.gas_repeat_s)
+        self.speech_server = None  # modo casa: o Whisper do servidor dos aparelhos (o ouvido da placa da malha também usa)
+        self.mesh = None  # a malha LoRa (`MeshBridge`): a placa Heltec com Meshtastic; sem placa, /malha simular testa a conversa
+        self.boards = None  # gerente das placas (`BoardManager`): cadastro, USB e quem está online; o painel o busca aqui a cada pedido
         self.state.show_body = settings.body_view
         # event loop do cérebro: fila com prioridade (responder > reagir > fundo), faixa exclusiva do modelo e entrega
         # dos resultados pela thread principal só quando o robô não está falando/ouvindo
@@ -214,6 +226,45 @@ class Simulator:
         """Liga a placa de toque no metal (`TouchLink`): os eventos dela chegam à thread principal a cada quadro."""
         self.touch.link = link
 
+    def enable_gas(self, link) -> None:
+        """Liga a escuta dos sensores de gás (`GasLink`): os eventos chegam à thread principal a cada quadro."""
+        self.gas.link = link
+        if self.boards is not None:  # as placas com função gás alimentam o mesmo `GasLink` (tanto faz quem foi ligado primeiro)
+            self.boards.attach_gas(link)
+
+    def enable_mesh(self, link) -> None:
+        """Liga a placa da malha LoRa (`MeshLink`): os eventos dela chegam à thread principal a cada quadro."""
+        if link is None:
+            self.mesh = None
+            return
+        from brain.mesh.bridge import MeshBridge
+        from brain.mesh.prefs import PrefsStore
+
+        self.mesh = MeshBridge(self, link, PrefsStore(link.store.folder))
+        if getattr(self.s, "mesh_ear_enabled", True):  # a voz do microfone da placa, pelo Wi‑Fi (segurar o botão 2 s)
+            from brain.mesh.ear import MeshEar, load_secret
+
+            # o segredo que o malha-firmware gravou na placa (data/malha/segredo do projeto): assina o endereço da voz
+            secret = load_secret(link.store.folder)
+            self.mesh.ear = MeshEar(self.mesh.hear, port=getattr(self.s, "mesh_ear_port", 8768), secret=secret)
+        tools = getattr(self.agent, "tools", None)
+        if tools is not None:
+            tools.mesh = self.mesh  # a ferramenta `malha`
+
+    def enable_boards(self, manager) -> None:
+        """Liga o gerente das placas (`BoardManager`): os avisos dele vão para o barramento (tipo "placas") e o terminal.
+        Ele tem as próprias threads: o laço principal não ganha tick."""
+        self.boards = manager
+        if manager is None:
+            return
+        manager.publish = self._publish
+        manager.out = lambda text: self.out.put(("msg", text))  # a linha já vem em marcação do rich
+        tools = getattr(self.agent, "tools", None)
+        if tools is not None:
+            tools.radar = manager.radar  # a ferramenta `radar` (None com ROBO_RADAR_ENABLED=false)
+        if self.gas.link is not None:
+            manager.attach_gas(self.gas.link)
+
     def enable_body(self, driver=None, face=None) -> Body:
         """Liga o corpo: comandos do cérebro vão para o emulador (janela) e, se houver, para o ESP.
         `face`: o rosto de verdade (`FaceLink`, ESP32 com a tela redonda) — recebe as mesmas intenções do corpo."""
@@ -291,6 +342,9 @@ class Simulator:
             self.agent, self.perception, self.s, self.state, self.jobs, self.out,
             command_handler=self.handle_command, on_quit=lambda: setattr(self, "running", False), proactive=self.proactive,
         )
+        # a resposta à fala da placa (o job "heard") volta para a tela dela, como no `_deliver_reply`
+        self.realtime.on_board_reply = lambda text, origin: self._tell_mesh(
+            "on_reply", SimpleNamespace(text=text), SimpleNamespace(meta={"origin": origin}))
         self.state.hint = HINT_REALTIME if self.window else ""
         return self.realtime
 
@@ -317,8 +371,11 @@ class Simulator:
                 # ordem (prioridade + custo) e entrega o resultado pela thread principal na hora certa
                 if kind == "line":
                     self._handle_line(payload)
-                elif kind == "audio":
-                    self._handle_audio(payload)
+                elif kind == "audio":  # do microfone do notebook, ou (áudio, taxa, transcritor, origem) do ouvido da placa
+                    self._handle_audio(*payload) if isinstance(payload, tuple) else self._handle_audio(payload)
+                elif kind == "heard":  # (texto, origem): uma fala já transcrita por outro microfone (a placa)
+                    text, origin = payload
+                    self._respond(text, source="voz", meta={"origin": origin}, **self._board_turn(origin))
                 elif kind == "event":
                     self._handle_event(payload)
                 elif kind == "presence":
@@ -476,7 +533,33 @@ class Simulator:
                     self.out.put(("msg", "[dim]🤖 " + escape(", ".join(f"{GESTURES.get(n, {}).get('label', n)} @{a:.1f}s" for a, n, _ in plan.gestures)) + "[/]"))
             except Exception as exc:  # noqa: BLE001
                 self.out.put(("msg", f"[dim]corpo: {escape(str(exc))}[/]"))
+        self._tell_mesh("on_reply", reply, task)
         self.say(reply.text, prepared=getattr(reply, "_prepared_speech", None))
+
+    def _board_turn(self, origin: str) -> dict:
+        """Como pensar uma fala que veio da placa (`MeshBridge.board_turn`: quem fala pela voz, sem ligar rostos, e a nota
+        de que a resposta vai para uma tela pequena). Sem a ponte, o turno de sempre."""
+        mesh = getattr(self, "mesh", None)
+        fn = getattr(mesh, "board_turn", None) if mesh is not None else None
+        if fn is None:
+            return {}
+        try:
+            return dict(fn(origin) or {})
+        except Exception as exc:  # noqa: BLE001
+            self.out.put(("msg", f"[dim]📡 malha: {escape(type(exc).__name__)}: {escape(str(exc)[:120])}[/]"))
+            return {}
+
+    def _tell_mesh(self, hook: str, *args) -> None:
+        """A placa da malha acompanha a resposta (no modo casa quem fala é o aparelho: o `sim.state` nem passa por
+        "falando"). Uma placa com problema não atrapalha a resposta."""
+        mesh = getattr(self, "mesh", None)
+        fn = getattr(mesh, hook, None) if mesh is not None else None
+        if fn is None:
+            return
+        try:
+            fn(*args)
+        except Exception as exc:  # noqa: BLE001
+            self.out.put(("msg", f"[dim]📡 malha: {escape(type(exc).__name__)}: {escape(str(exc)[:120])}[/]"))
 
     def _publish(self, kind: str, data: dict, *, keep: bool = True) -> None:
         if self.events is not None:
@@ -525,6 +608,15 @@ class Simulator:
             self.out.put(("help", self._body_command(cmd, arg)))
         elif cmd == "/toque":
             self.out.put(("help", self.touch.command(arg)))
+        elif cmd in ("/gas", "/gás"):
+            self.out.put(("help", self.gas.command(arg)))
+        elif cmd == "/malha":
+            self.out.put(("help", self.mesh.command(arg) if self.mesh is not None else "malha: desligada (ROBO_MESH_ENABLED=true e pip install -e '.[malha]')"))
+        elif cmd == "/placas":
+            self.out.put(("help", self.boards.command(arg) if self.boards is not None else "placas: desligadas (ROBO_BOARDS_ENABLED=true liga)"))
+        elif cmd == "/radar":
+            radar = self.boards.radar if self.boards is not None else None
+            self.out.put(("help", radar.describe() if radar is not None else "radar: desligado (ROBO_BOARDS_ENABLED e ROBO_RADAR_ENABLED ligam)"))
         elif cmd == "/fila":
             d = self.loop.snapshot()
             g = d["model_gate"]
@@ -621,19 +713,28 @@ class Simulator:
             return
         self._respond(line)
 
-    def _handle_audio(self, audio: np.ndarray) -> None:
+    def _handle_audio(self, audio: np.ndarray, sample_rate: int | None = None, stt=None, origin: str | None = None) -> None:
+        """Uma fala inteira em áudio. `sample_rate`/`stt`: a fala veio de outro microfone (o ouvido da placa da malha), com
+        o transcritor que ele escolheu. `origin="placa"`: a resposta também vai para a tela da placa (quem perguntou está
+        olhando para ela), e um "não entendi" também. A placa pode estar em outro cômodo: o áudio dela não mede o ruído
+        da sala do notebook, não fica guardado para um "/voz Nome" e é reconhecido só pela voz, sem juntar com quem a
+        câmera vê (senão a voz de quem fala na placa viraria amostra de quem está na frente do notebook)."""
         self.state.mode = "thinking"
         self.state.caption = "(transcrevendo…)"
-        sr = self.recorder.sample_rate if self.recorder else 16000
-        noise = getattr(self.recorder, "noise_floor", None)
+        sr = sample_rate or (self.recorder.sample_rate if self.recorder else 16000)
+        stt = stt or self.stt
+        noise = None if origin else getattr(self.recorder, "noise_floor", None)
         with self.agent.lock:  # quem fala (voz) e como fala (prosódia): rápido, com cadeado
             if noise:  # piso de ruído do microfone = quão barulhenta a casa está (ambiente)
                 self.agent.environment.update_noise(noise)
             self.agent.environment.note_speech()
             if self.agent.voiceid is not None:  # quem fala, pela voz, antes de transcrever e lembrar
-                self.linker.set_last_audio(audio, sr)
-                known = [p.entity for p in self.agent.presence if p.entity is not None and p.via == "câmera"]
-                unknown = sum(1 for p in self.agent.presence if p.entity is None)
+                if origin:
+                    known, unknown = [], 0
+                else:
+                    self.linker.set_last_audio(audio, sr)
+                    known = [p.entity for p in self.agent.presence if p.entity is not None and p.via == "câmera"]
+                    unknown = sum(1 for p in self.agent.presence if p.entity is None)
                 match = self.agent.voiceid.observe_turn(audio, sr, known, unknown)
                 if match.decision != "curto":
                     tag = f" · amostra guardada para {match.enrolled_for}" if match.enrolled_for else ""
@@ -650,7 +751,7 @@ class Simulator:
                         self.out.put(("msg", f"[dim]💓 {escape(self.agent.affect.describe(st, sp.name, sp.gender))}[/]"))
         def transcribe(ctx) -> str | None:
             t0 = time.perf_counter()
-            text = self.stt.transcribe(audio, sr)  # Whisper: lento, numa faixa própria (não disputa o modelo)
+            text = stt.transcribe(audio, sr)  # Whisper: lento, numa faixa própria (não disputa o modelo)
             dt = time.perf_counter() - t0
             if not text:
                 self.out.put(("msg", f"[dim]🎤 não entendi (áudio de {audio.size / sr:.1f}s, {dt:.1f}s)[/]"))
@@ -661,13 +762,20 @@ class Simulator:
 
         def deliver(text: str | None, task: Task) -> None:  # entrega imediata (gate=False): encadeia a resposta
             if text:
-                self._respond(text, source="voz")
-            elif self.state.mode == "thinking":
+                if origin:
+                    self._respond(text, source="voz", meta={"origin": origin}, **self._board_turn(origin))
+                else:
+                    self._respond(text, source="voz")
+                return
+            if self.state.mode == "thinking":
                 self.state.caption = ""
                 self.state.mode = "idle"
+            if origin:
+                self._tell_mesh("on_unheard", origin, task.error or "")
 
         self.loop.submit(Task(kind="ouvir", label="transcrever", priority=Priority.INTERACTIVE, est_s=1.5, fn=transcribe, deliver=deliver,
-                              on_error=lambda exc, task: None, timeout_s=40.0, gate=False, meta={"lane": "stt"}))
+                              on_error=(lambda exc, task: "") if origin else (lambda exc, task: None), timeout_s=40.0, gate=False,
+                              meta={"lane": "stt"}))
 
     def _handle_event(self, ev: PerceptionEvent) -> None:
         if ev.kind == "chegou":
@@ -962,6 +1070,9 @@ class Simulator:
                         self.finish_listening()
                 self._speech_tick()
                 self.touch.tick()
+                self.gas.tick()
+                if self.mesh is not None:
+                    self.mesh.tick()
                 # entregas do event loop (respostas, cumprimentos…): uma por quadro, só quando o robô pode receber
                 self.loop.deliver_ready(self._can_deliver(), max_items=1)
                 if self.realtime is None:  # na voz em tempo real, quem cuida do "pensando" é o cliente Realtime
@@ -1010,6 +1121,14 @@ class Simulator:
                 self.body.close()
             if self.touch.link is not None:
                 self.touch.link.close()
+            if self.boards is not None:
+                self.boards.close()
+            if self.gas.link is not None:
+                self.gas.link.close()
+            if self.mesh is not None and self.mesh.link is not None:
+                self.mesh.link.close()  # o OLED ouve "tchau" e volta a ser só da placa
+                if self.mesh.ear is not None:
+                    self.mesh.ear.close()
             if self.realtime is not None:
                 self.realtime.stop()
             self.stop_speaking()
@@ -1173,13 +1292,30 @@ def main(argv: list[str] | None = None) -> None:
     console.print(f"  perfil: {escape(agent.profile.summary())}")
     if s.body_enabled and not args.sem_corpo:
         driver, body_msg = build_body_driver(s)
-        face, face_msg = build_face(s)
+        face, face_msg = build_face(s, exclude=mesh_ports(s))
         sim.enable_body(driver, face)
         console.print(f"  {escape(body_msg)} · 16 servos · tecla b alterna corpo/rosto · /gesto · /postura · /corpo")
         console.print(f"  {escape(face_msg)} · /tela")
-    touch_link, touch_msg = build_touch(s, sim.body.face if sim.body is not None else None)
+    touch_link, touch_msg = build_touch(s, sim.body.face if sim.body is not None else None, exclude=mesh_ports(s))
     sim.enable_touch(touch_link)
     console.print(f"  {escape(touch_msg)} · /toque")
+    gas_link, gas_msg = build_gas(s)
+    sim.enable_gas(gas_link)
+    console.print(f"  {escape(gas_msg)} · /gas")
+    try:  # a placa LoRa (Heltec com Meshtastic): o rádio do Bip que funciona sem internet
+        mesh_link, mesh_msg = build_mesh(s, reserve=reserve_for(sim))
+    except Exception as exc:  # noqa: BLE001 - opcional: o robô sobe sem ela
+        mesh_link, mesh_msg = None, f"malha LoRa: desligada ({type(exc).__name__})"
+    sim.enable_mesh(mesh_link)
+    console.print(f"  {escape(mesh_msg)} · /malha")
+    try:
+        from brain.boards import build_boards
+
+        boards, boards_msg = build_boards(s, sim)
+    except Exception as exc:  # noqa: BLE001 - as placas são opcionais: o robô sobe sem elas
+        boards, boards_msg = None, f"placas: desligadas ({type(exc).__name__})"
+    sim.enable_boards(boards)
+    console.print(f"  {escape(boards_msg)} · /placas")
     if s.vision_stream_enabled and not args.sem_camera and not args.fake:
         sim.vision.start()
         console.print(f"  visão contínua: ligada (descreve a câmera com {s.local_model} quando a cena muda; mín. {s.vision_min_interval_s:.0f}s) · /cena")

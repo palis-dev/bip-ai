@@ -199,3 +199,147 @@ def test_realtime_turn_identifies_speaker(settings, store, embedder):
     upd = [kw for n, kw in sent if n == "session.update"]
     assert upd and "reconhecido pela voz" in upd[-1]["session"]["instructions"]
     assert store.recent_episodes("voz", 1)[0].speaker_id == lari.id  # a fala foi atribuída à Larissa, não ao dono
+
+
+# ----------------------------------------------------------------------------- quem fala sem presumir o dono
+class TaggedEngine:
+    """Motor falso: a 'voz' de cada fala é o vetor que o teste escolher (limiar do motor de verdade, o sherpa)."""
+
+    name, dim, threshold = "fake:voz", 256, 0.55
+
+    def __init__(self):
+        self.voice: np.ndarray | None = None
+
+    def embed(self, audio, sr):
+        return None if self.voice is None else self.voice.copy()
+
+
+def _unit(seed: int) -> np.ndarray:
+    v = np.random.RandomState(seed).randn(256).astype(np.float32)
+    return v / np.linalg.norm(v)
+
+
+def _like(base: np.ndarray, cos: float, seed: int) -> np.ndarray:
+    """Uma voz com exatamente `cos` de semelhança com `base`."""
+    r = _unit(1000 + seed)
+    r = r - float(r @ base) * base
+    r /= np.linalg.norm(r)
+    return (cos * base + np.sqrt(1 - cos * cos) * r).astype(np.float32)
+
+
+def _speech(seconds: float) -> np.ndarray:
+    """`seconds` de fala (ruído) entre dois silêncios."""
+    rng = np.random.RandomState(7)
+    quiet = np.zeros(SR // 2, dtype=np.float32)
+    return np.concatenate([quiet, 0.2 * rng.randn(int(SR * seconds)).astype(np.float32), quiet])
+
+
+def _tagged(settings, store, embedder, anchors: int = 3):
+    router = Router(settings)
+    router.load()
+    agent = Agent(settings, store, embedder, FakeChatClient(), None, router, session_id="voz")
+    eng = TaggedEngine()
+    agent.voiceid = VoiceIdentifier(agent, eng, settings)
+    leo_voice = _unit(1)
+    for i in range(anchors):  # a voz que o Leo apresentou
+        store.add_voice(agent.owner.id, _like(leo_voice, 0.99, 10 + i), engine=eng.name, source="apresentacao")
+    return agent, eng, leo_voice
+
+
+def test_camera_samples_that_do_not_match_the_presented_voice_do_not_count(settings, store, embedder):
+    agent, eng, leo_voice = _tagged(settings, store, embedder)
+    vid: VoiceIdentifier = agent.voiceid
+    leo = agent.owner
+    other = _like(leo_voice, 0.1, 2)
+    # a associação pela câmera guardou a voz de OUTRA pessoa como se fosse do Leo (ela falava fora do quadro)
+    bad = [store.add_voice(leo.id, _like(other, 0.97, 20 + i), engine=eng.name, source="camera") for i in range(2)]
+    store.add_voice(leo.id, _like(leo_voice, 0.97, 30), engine=eng.name, source="camera")  # esta é mesmo dele
+    eng.voice = _like(other, 0.98, 40)
+    assert store.match_voice(eng.voice, engine=eng.name)[0][1] >= vid.threshold  # com as amostras ruins, a outra voz passava pelo Leo
+    assert set(vid.suspects()) == set(bad) and vid.trusted_samples(leo.id) == 4
+    m = vid.observe_turn(_speech(2.0), SR, [], 0)
+    assert m.decision == "desconhecido" and agent.speaker_is_unknown and agent.speaker_info["name"] is None
+    eng.voice = _like(leo_voice, 0.98, 41)
+    m = vid.observe_turn(_speech(2.0), SR, [], 0)
+    assert m.decision == "conhecido" and agent.speaker.id == leo.id and not agent.speaker_is_unknown
+    # no limite de amostras, quem sai primeiro são as suspeitas (o reconhecimento acima já guardou um reforço: 7 amostras)
+    assert store.count_voices(leo.id) == 7
+    settings.voice_id_max_samples = 6
+    vid.enroll(leo, embedding=_like(leo_voice, 0.9, 50), source="reforco")
+    assert store.count_voices(leo.id) == 6 and not vid.suspects()
+    assert not {vid_ for vid_, _, _ in store.list_voices(eng.name)} & set(bad)
+    # e a câmera não guarda mais uma voz que não parece a que a pessoa apresentou
+    assert vid.enroll(leo, embedding=_like(other, 0.95, 60), source="camera") is None and store.count_voices(leo.id) == 6
+
+
+def test_voice_that_is_not_of_who_the_camera_shows(settings, store, embedder):
+    agent, eng, leo_voice = _tagged(settings, store, embedder)
+    vid: VoiceIdentifier = agent.voiceid
+    leo = agent.owner
+    agent.set_presence([leo])
+    # o Leo está na câmera de boca parada e uma voz que não é a dele fala: é outra pessoa, fora do quadro
+    agent.senses.set_mouth_motion(0.0)
+    eng.voice = _like(leo_voice, 0.1, 2)
+    m = vid.observe_turn(_speech(2.0), SR, [leo], 0)
+    assert m.outcome == "fora_da_camera" and m.enrolled_for is None and store.count_voices(leo.id) == 3  # nada vira amostra do Leo
+    assert agent.speaker_is_unknown and agent.speaker_info["via"] == "voz (fora da câmera)" and "fora do" in agent._now_block()
+    assert "outra pessoa" in m.describe()
+    # com a boca dele se mexendo, é o próprio Leo fazendo outra voz
+    agent.senses.set_mouth_motion(12.0)
+    m = vid.observe_turn(_speech(2.0), SR, [leo], 0)
+    assert m.suspicion == "imitacao" and agent.speaker.id == leo.id and not agent.speaker_is_unknown
+    # uma voz duvidosa, mas compatível com a dele: a câmera confirma e a amostra é guardada
+    eng.voice = _like(leo_voice, 0.5, 3)
+    m = vid.observe_turn(_speech(2.0), SR, [leo], 0)
+    assert m.decision == "incerto" and m.enrolled_for == "Leo" and agent.speaker_info["via"] == "câmera" and not vid.suspects()
+
+
+def test_short_or_uncertain_speech_never_defaults_to_the_owner(settings, store, embedder):
+    agent, eng, leo_voice = _tagged(settings, store, embedder)
+    vid: VoiceIdentifier = agent.voiceid
+    leo = agent.owner
+    stranger, leo_now = _like(leo_voice, 0.1, 2), _like(leo_voice, 0.9, 3)
+    # "quem sou eu?" com outra voz, fora da câmera: a fala é curta demais para reconhecer — e não vale presumir o dono
+    eng.voice = stranger
+    m = vid.observe_turn(_speech(0.7), SR, [], 0)
+    assert m.decision == "curto" and m.outcome == "nao_conferida" and agent.speaker_is_unknown and m.changed_speaker
+    assert agent.speaker_info == {"id": None, "name": None, "via": "voz (não conferida)", "score": m.score, "unknown": True, "guess": None}
+    agent.respond("quem sou eu?")
+    sys = agent.local.calls[-1]["messages"][0]["content"]
+    assert "NÃO conseguiu conferir quem está falando" in sys and "Não presuma que é Leo" in sys
+    assert store.recent_episodes("voz", 2)[0].speaker_id is None
+    # a mesma fala curta com a voz do Leo: parece ele, sem certeza (um palpite, não um fato)
+    eng.voice = leo_now
+    m = vid.observe_turn(_speech(0.7), SR, [], 0)
+    assert m.decision == "curto" and m.outcome == "palpite" and agent.speaker_is_unknown and agent.speaker_info["guess"] == "Leo"
+    assert "PARECE a de Leo" in agent._now_block() and "sem certeza" in m.describe()
+    # uma fala de verdade: reconhece
+    m = vid.observe_turn(_speech(2.0), SR, [], 0)
+    assert m.decision == "conhecido" and agent.speaker.id == leo.id and not agent.speaker_is_unknown
+    # daí em diante, falas curtas com a voz dele (ou curtas demais até para comparar) continuam sendo ele
+    assert vid.observe_turn(_speech(0.7), SR, [], 0).outcome == "continua" and not agent.speaker_is_unknown
+    assert vid.observe_turn(_speech(0.2), SR, [], 0).outcome == "continua" and agent.speaker.id == leo.id
+    # ...mas uma fala curta com OUTRA voz, logo em seguida, não herda o Leo
+    eng.voice = stranger
+    m = vid.observe_turn(_speech(0.7), SR, [], 0)
+    assert m.outcome == "nao_conferida" and agent.speaker_is_unknown
+    # voz parecida, sem certeza e sem câmera: palpite; no meio da conversa com ele, não troca quem fala
+    eng.voice = _like(leo_voice, 0.5, 4)
+    m = vid.observe_turn(_speech(2.0), SR, [], 0)
+    assert m.decision == "incerto" and m.outcome == "palpite" and agent.speaker_is_unknown
+    eng.voice = leo_now
+    vid.observe_turn(_speech(2.0), SR, [], 0)
+    eng.voice = _like(leo_voice, 0.5, 4)
+    m = vid.observe_turn(_speech(2.0), SR, [], 0)
+    assert m.decision == "incerto" and m.outcome == "continua" and agent.speaker.id == leo.id and not agent.speaker_is_unknown
+    # passou o tempo: quem falou há um minuto não garante quem diz "oi" agora
+    agent.voice_speaker.ts -= settings.voice_id_carry_s + 1
+    assert vid.observe_turn(_speech(0.2), SR, [], 0).outcome == "nao_conferida" and agent.speaker_is_unknown
+    # a câmera resolve: o Leo sozinho na frente é quem fala
+    agent.set_presence([leo])
+    assert not agent.speaker_is_unknown and agent.speaker.id == leo.id and agent.speaker_info["via"] == "câmera"
+    # sem nenhuma voz cadastrada não há com o que conferir: vale o padrão de sempre
+    agent.set_presence([])
+    store.delete_voices(leo.id)
+    agent.voice_speaker = None
+    assert vid.observe_turn(_speech(0.7), SR, [], 0).outcome is None and not agent.speaker_is_unknown and agent.speaker.id == leo.id

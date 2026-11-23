@@ -9,6 +9,8 @@
 - `net.py`      IPs da rede local e endereços
 - `mdns.py`     anuncia `bip.local` na rede (Bonjour)
 - `eyes.py`     a câmera do Bip: a do notebook e/ou a de um aparelho que "empresta os olhos"
+- `ipcam.py`    câmeras IP da casa (Intelbras Mibo): cadastro, achar na rede, foto e giro pelo ONVIF — a ferramenta `camera`
+- `ipcam_api.py` rotas `/api/cameras` da tela Câmeras do painel (listar com o estado, adicionar, editar, remover, foto de agora)
 - `voice.py`    o que cada conversa por voz de um aparelho grava e sente (falas, emoções, corpo)
 - `api.py`      rotas do app, porta de entrada (só a rede de casa; painel só do dono), voz (Realtime por WebRTC ou local), PWA
 - `run.py`      sobe tudo

@@ -6,7 +6,8 @@ mantém, por aparelho, quem está na frente dele agora — com histerese, para u
 
 Na hora de uma fala, a ordem de confiança é:
 1. o rosto na câmera do aparelho (há menos de alguns segundos)        → `aparelho:câmera`
-2. a voz reconhecida (voz local, gravada pelo aparelho)               → `aparelho:voz`
+2. a voz da fala (o aparelho manda o áudio de cada fala ao notebook)  → `aparelho:voz` — reconhecida, é essa pessoa;
+   claramente de ninguém conhecido, o Bip sabe que não sabe (não vale o dono do aparelho: outra pessoa pegou o celular)
 3. quem acabou de dizer quem é por este aparelho ("sou a Lari")       → `aparelho:apresentação`
 4. o dono do aparelho (descoberto pela conversa ou pela câmera)       → `aparelho`
 5. ninguém: o Bip sabe que não sabe e pergunta com naturalidade
@@ -258,7 +259,7 @@ class SightHub:
 
     # ------------------------------------------------------------------ ouvir
     def note_voice(self, device, audio: np.ndarray, sr: int) -> Any:
-        """Voz local (o aparelho gravou e mandou): quem é pela voz, e a amostra fica pronta para uma apresentação."""
+        """A voz de uma fala (o aparelho gravou e mandou): quem é pela voz, e a amostra fica pronta para uma apresentação."""
         st = self.state(device.id)
         st.linker.set_last_audio(audio, sr)
         voiceid = getattr(self.agent, "voiceid", None)
@@ -287,10 +288,20 @@ class SightHub:
                     return Speaker(owner, False, "aparelho", None)
                 return Speaker(None, True, "aparelho:câmera", None)
         m = st.voice
-        if m is not None and now - st.voice_at < VOICE_FRESH_S and getattr(m, "decision", "") == "conhecido" and m.entity_id is not None:
-            ent = store.get_entity(m.entity_id)
-            if ent is not None:
-                return Speaker(ent, False, "aparelho:voz", m.score)
+        if m is not None and now - st.voice_at < VOICE_FRESH_S:
+            decision = getattr(m, "decision", "")
+            if decision == "conhecido" and m.entity_id is not None:
+                ent = store.get_entity(m.entity_id)
+                if ent is not None:
+                    return Speaker(ent, False, "aparelho:voz", m.score)
+            elif decision == "desconhecido" and st.voice_at > st.intro_at:
+                # voz de ninguém que o Bip conhece, e a câmera não reconheceu um rosto: não é o dono do aparelho quem fala.
+                # Só vale se o Bip conhece a voz de quem ele presumiria (o dono do aparelho); sem amostras dela, a voz não desmente nada.
+                # (Quem acabou de se apresentar por aqui continua valendo: a voz dela foi guardada na apresentação.)
+                presumed = self._device_owner(device)
+                voiceid = getattr(self.agent, "voiceid", None)
+                if presumed is None or (voiceid is not None and voiceid.trusted_samples(presumed.id) >= 2):
+                    return Speaker(None, True, "aparelho:voz", m.score)
         if st.intro is not None and now - st.intro_at < self.s.voice_id_ttl_s:
             return Speaker(st.intro, False, "aparelho:apresentação", None)
         owner = self._device_owner(device)
@@ -329,6 +340,8 @@ class SightHub:
         now = time.time()
         parts = [f"Você está falando por um aparelho ({device.label}): a voz sai dele, e quem fala pode estar em outro cômodo."]
         live = now - st.frame_at < FRAME_FRESH_S and st.ident
+        if sp.unknown and sp.via == "aparelho:voz":
+            parts.append("A voz de quem fala não é de ninguém que você conhece.")
         if not live:
             parts.append("A câmera dele não está ligada agora.")
         elif now - st.cam_at < FRESH_S and st.cam_id is not None:

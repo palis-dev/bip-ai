@@ -28,6 +28,10 @@
       <a href="#/evolucao" data-page="evolucao"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 3c0 6 10 6 10 12M17 3c0 6-10 6-10 12"/><path d="M8 6h8M8 12h8M7 18h10M7 21h10"/></svg>Evolução<span class="count" id="count-pending"></span></a>
       <a href="#/codigo" data-page="codigo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 4l-3 16"/></svg>Código<span class="count" id="count-code"></span></a>
       <a href="#/ferramentas" data-page="ferramentas"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M14.5 5.5a3.5 3.5 0 0 0-4.6 4.2L4 15.6 8.4 20l5.9-5.9a3.5 3.5 0 0 0 4.2-4.6l-2.3 2.3-2-2 2.3-2.3z"/></svg>Ferramentas</a>
+      <a href="#/placas" data-page="placas"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/></svg>Placas<span class="count" id="count-boards"></span></a>
+      <a href="#/cameras" data-page="cameras"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 8a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8z"/><path d="M16 11l5-3v8l-5-3"/></svg>Câmeras<span class="count" id="count-cameras"></span></a>
+      <a href="#/malha" data-page="malha"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 13v8"/><circle cx="12" cy="11" r="2"/><path d="M8.5 7.5a5 5 0 0 0 0 7M15.5 7.5a5 5 0 0 1 0 7M5.6 4.6a9 9 0 0 0 0 12.8M18.4 4.6a9 9 0 0 1 0 12.8"/></svg>Malha<span class="count" id="count-malha"></span></a>
+      <a href="#/casa3d" data-page="casa3d"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3 3 8v11l9 5 9-5V8l-9-5z"/><path d="M3 8l9 5 9-5M12 13v11"/></svg>Casa 3D<span class="count" id="count-casa3d"></span></a>
     </nav>
     <div class="foot">
       <div><span class="dot" id="live-dot"></span><span id="live-text">conectando…</span></div>
@@ -52,6 +56,8 @@
 <div class="toasts" id="toasts"></div>
 <audio id="agent-audio" autoplay></audio>
 
+<!-- three.js (cópia local, sem build) para a tela Casa 3D: os módulos de /static/casa3d/ importam "three" e "three/addons/…" -->
+<script type="importmap">{"imports": {"three": "/static/vendor/three/three.module.js", "three/addons/": "/static/vendor/three/addons/"}}</script>
 <script src="/static/app.js"></script>
 </body>
 </html>

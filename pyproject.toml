@@ -24,11 +24,17 @@ dependencies = [
     "beautifulsoup4>=4.12",
     "lxml>=5.0",
     "pyserial>=3.5",
+    "pychromecast>=14.0.1,<15; python_version >= '3.11'",
 ]
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0", "pillow>=10"]
 sim = ["opencv-python>=4.8,<5", "pillow>=10"]
+modal = ["modal>=1.6"]  # só para publicar o cérebro remoto: modal deploy deploy/modal_qwen.py
+aula = ["jupyterlab>=4.1", "matplotlib>=3.8", "pillow>=10"]  # notebooks da aula de vLLM (aula-vllm/)
+placas = ["esptool>=4.0"]  # só para gravar placas (painel › Placas) quando não há o esptool do PlatformIO nem outro no PATH
+malha = ["meshtastic>=2.5"]  # só para o radar de malha (scripts/malha-radar): fala com a placa LoRa com Meshtastic
+casa3d = ["anthropic>=2.0"]  # só para usar o Claude Fable na Casa 3D (painel › Casa 3D); com a OpenAI que o Bip já usa não precisa
 voice = ["sounddevice>=0.4.6", "faster-whisper>=1.0", "websockets>=13", "sherpa-onnx>=1.10"]
 
 [project.scripts]
@@ -46,7 +52,7 @@ include = ["brain*"]
 
 [tool.setuptools.package-data]
 "brain.router" = ["data/*.jsonl"]
-"brain.web" = ["static/*", "static/home/*", "static/home/icons/*"]
+"brain.web" = ["static/*", "static/home/*", "static/home/icons/*", "static/casa3d/*", "static/casa3d/furniture/*", "static/vendor/three/*", "static/vendor/three/addons/*/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

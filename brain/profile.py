@@ -57,6 +57,7 @@ PERSONALITIES: dict[str, dict[str, Any]] = {
                    "traits": {"curiosidade": 70, "carinho": 65, "humor": 70, "energia": 95, "calma": 25}},
 }
 
+LOCAL_ONLY_MAX = 10  # inteligência até aqui = "Só local": nada vai para a nuvem (Profile.allows_cloud)
 INTELLIGENCE_LEVELS = [  # rótulos para o painel (o valor contínuo 0..100 é o que vale)
     (0, "Só local", "nunca consulta a nuvem; tudo no Qwen do próprio robô"),
     (25, "Econômico", "nuvem só quando a pergunta é claramente de conhecimento amplo"),
@@ -174,12 +175,16 @@ class Profile:
 
     @property
     def allows_cloud(self) -> bool:
-        return self.intelligence > 10
+        return self.intelligence > LOCAL_ONLY_MAX
 
     @property
     def intelligence_label(self) -> str:
-        label = INTELLIGENCE_LEVELS[0][1]
-        for threshold, name, _ in INTELLIGENCE_LEVELS:
+        # "Só local" exatamente quando a nuvem está fechada (allows_cloud): com 11 ou 12 o rótulo dizia "nunca consulta a
+        # nuvem" enquanto o roteador e a Casa 3D já podiam mandar coisas para fora
+        if not self.allows_cloud:
+            return INTELLIGENCE_LEVELS[0][1]
+        label = INTELLIGENCE_LEVELS[1][1]
+        for threshold, name, _ in INTELLIGENCE_LEVELS[1:]:
             if self.intelligence >= threshold - 12:
                 label = name
         return label
@@ -295,4 +300,5 @@ def profile_options() -> dict:
         "personalities": [{"id": k, **v} for k, v in PERSONALITIES.items()],
         "traits": list(TRAITS),
         "intelligence_levels": [{"value": v, "nome": n, "descricao": d} for v, n, d in INTELLIGENCE_LEVELS],
+        "local_only_max": LOCAL_ONLY_MAX,  # até aqui é "Só local" (allows_cloud falso): o painel usa o mesmo corte
     }

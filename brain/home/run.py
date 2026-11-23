@@ -163,19 +163,36 @@ def main(argv: list[str] | None = None) -> None:
     except Exception as exc:  # noqa: BLE001 - opcional
         voice_id_msg = f"voz de quem fala: desligada ({exc})"
     face_msg = ""
+    from brain.mesh.link import build_mesh, mesh_ports, reserve_for
+
     if s.body_enabled and not args.sem_corpo:
         from brain.body import build_body_driver, build_face
 
         driver, _ = build_body_driver(s)
-        face, face_msg = build_face(s)
+        face, face_msg = build_face(s, exclude=mesh_ports(s))
         body = sim.enable_body(driver, face)
         body.telemetry_hz = 10.0  # os aparelhos desenham o corpo com a pose real, 10× por segundo
-    from brain.body import build_touch
+    from brain.body import build_gas, build_touch
 
-    touch_link, touch_msg = build_touch(s, sim.body.face if sim.body is not None else None)
+    touch_link, touch_msg = build_touch(s, sim.body.face if sim.body is not None else None, exclude=mesh_ports(s))
     sim.enable_touch(touch_link)
+    gas_link, gas_msg = build_gas(s)
+    sim.enable_gas(gas_link)
+    try:  # a placa LoRa (Heltec com Meshtastic): o rádio do Bip que funciona sem internet
+        mesh_link, mesh_msg = build_mesh(s, reserve=reserve_for(sim))
+    except Exception as exc:  # noqa: BLE001 - opcional: o Bip sobe sem ela
+        mesh_link, mesh_msg = None, f"malha LoRa: desligada ({type(exc).__name__})"
+    sim.enable_mesh(mesh_link)
+    try:
+        from brain.boards import build_boards
+
+        boards, boards_msg = build_boards(s, sim)
+    except Exception as exc:  # noqa: BLE001 - as placas são opcionais: o Bip sobe sem elas
+        boards, boards_msg = None, f"placas: desligadas ({type(exc).__name__})"
+    sim.enable_boards(boards)  # o painel acha o gerente em `sim.boards` a cada pedido; o `sim.run()` o fecha no fim
 
     speech = ServerSpeech(s)
+    sim.speech_server = speech  # a voz do microfone da placa da malha usa o mesmo Whisper dos aparelhos
     bus = EventBus()
     # a câmera de cada aparelho: um detector próprio (o do laço de percepção não é dividido entre threads)
     device_engine = engine
@@ -194,6 +211,8 @@ def main(argv: list[str] | None = None) -> None:
     sim.panel_url = https_url or http_url
     if agent.tools is not None:  # lembretes e recados também saem falados no notebook
         agent.tools.announcers.append(lambda p: sim.announce(p["text"]) if p.get("speak") and p.get("text") else None)
+        if getattr(agent.tools, "watch", None) is not None:  # o que as vigias das câmeras veem aparece no terminal
+            agent.tools.watch.on_note = lambda text: sim.out.put(("msg", f"[dim]{escape(text)}[/]"))
 
     servers = []
     for port in (http_port, https_port):
@@ -223,6 +242,7 @@ def main(argv: list[str] | None = None) -> None:
     agent.start_background()
 
     # ---- banner
+    cams_msg = getattr(agent.tools, "cameras_msg", "") if agent.tools is not None else ""
     best = f"https://{ctx.mdns}:{https_port}" if (ctx.mdns and certs) else (https_url or http_url)
     console.print()
     console.print(f"  [bold]{s.robot_name} está no ar.[/] Abra em qualquer aparelho da casa (mesmo Wi‑Fi) — sem cadastro:")
@@ -243,7 +263,10 @@ def main(argv: list[str] | None = None) -> None:
                   f"voz: {'natural (OpenAI Realtime) + ' if s.openai_api_key else ''}local ({'Whisper' if speech.stt_available else 'navegador'}) · "
                   f"{'bip.local anunciado' if ctx.mdns else ('mDNS: ' + escape(adv.error or 'desligado') if adv else 'mDNS desligado')}"
                   f"{' · ' + escape(voice_id_msg) if voice_id_msg else ''}"
-                  f"{' · ' + escape(face_msg) if face_msg else ''} · {escape(touch_msg)}[/]")
+                  f"{' · ' + escape(face_msg) if face_msg else ''} · {escape(touch_msg)} · {escape(gas_msg)} · {escape(mesh_msg)} · {escape(boards_msg)}"
+                  f"{' · ' + escape(cams_msg) if cams_msg else ''}[/]")
+    if getattr(agent, "embed_warning", None):
+        console.print(f"  [bold yellow]atenção:[/] {escape(agent.embed_warning)}")
     if certs:
         console.print("  [dim]primeira vez num iPhone/iPad? no app, toque em “Ativar” (instala o certificado da casa e libera o microfone)[/]")
     console.print()

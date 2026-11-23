@@ -101,9 +101,23 @@ def keep_loaded(base: str, model: str, embed_model: str | None = None) -> None:
             log.warning("não consegui prender %s na memória: %s", name, exc)
 
 
-def prepare(s: Settings) -> str:
-    """Nome do modelo que o cliente local deve usar. Nunca levanta exceção."""
-    model = s.local_model
+def swap_back(base: str, big: str, small: str | None) -> None:
+    """O modelo local MAIOR acabou de responder: tira-o da memória e prende o pequeno de novo (o M1 de 16 GB não segura os dois).
+    Roda dentro da faixa do modelo, então os prazos são curtos. Melhor esforço: nunca levanta."""
+    for body, timeout in (({"model": big, "prompt": "", "keep_alive": 0, "stream": False}, 5.0),  # descarregar é só um sinal
+                          ({"model": small, "prompt": "", "keep_alive": -1, "stream": False} if small else None, 20.0)):
+        if body is None:
+            continue
+        try:
+            _call(base, "/api/generate", body, timeout=timeout)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("não consegui devolver a memória ao modelo pequeno (%s): %s", body["model"], exc)
+
+
+def prepare(s: Settings, model: str | None = None, *, pin: bool = True) -> str:
+    """Nome do modelo que o cliente local deve usar (padrão: `s.local_model`). `pin=False` não o prende na memória — é o
+    caso do modelo local maior, que entra e sai. Nunca levanta exceção."""
+    model = model or s.local_model
     if s.local_backend != "ollama" or not s.local_tune:
         return model
     base = native_base(s.local_base_url)
@@ -114,6 +128,6 @@ def prepare(s: Settings) -> str:
             effective, ok = _resolve(base, model, s.local_num_ctx)
             if ok:
                 _resolved[key] = effective
-    if s.local_keep_loaded and (base, effective) not in _pinned:
+    if pin and s.local_keep_loaded and (base, effective) not in _pinned:
         threading.Thread(target=keep_loaded, args=(base, effective, s.embed_model), daemon=True, name="ollama-keep-loaded").start()
     return effective

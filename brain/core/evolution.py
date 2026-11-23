@@ -903,7 +903,7 @@ class Evolver:
                 try:  # fora do cadeado: a conversa continua enquanto o modelo pensa (e a visão espera: inflight > 0)
                     agent.inflight += 1
                     try:
-                        extra = propose_llm(agent.local, snap, profile, self.model, self.s.robot_name, people_styles)
+                        extra = propose_llm(agent.models.client("evolucao"), snap, profile, self.model, self.s.robot_name, people_styles)
                     finally:
                         agent.inflight -= 1
                     llm_used = True

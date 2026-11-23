@@ -14,11 +14,15 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Callable
 
+import numpy as np
+
 from brain.affect import AffectEngine, cues_from_description
 from brain.config import Settings, load_settings
 from brain.guard.privacy import CloudContext, minimize_for_cloud, restore_names
 from brain.guard.safety import NoopSafety, Qwen3GuardSafety, SafetyGuard
-from brain.llm.client import ChatClient, OpenAICompatChat, build_cloud_client, build_local_client, image_message
+from brain.llm.client import (ChatClient, OpenAICompatChat, build_cloud_client, build_local_big_client, build_local_client, build_remote_client,
+                              image_message)
+from brain.llm.remote import RemoteFirstChat
 from brain.llm.embedder import Embedder, build_embedder
 from brain.memory.consolidation import ConsolidationReport, Consolidator
 from brain.memory.knowledge import KnowledgeBase
@@ -29,6 +33,7 @@ from brain.parental import ParentalService
 from brain.parental.service import ChildContext
 from brain.profile import Profile
 from brain.router.classifier import RouteDecision, Router
+from brain.router.models import ModelRouter
 
 from brain.body.choreographer import split_stage_directions
 
@@ -58,13 +63,16 @@ class Presence:
 
 @dataclass
 class VoiceSpeaker:
-    """Quem a voz diz que está falando (reconhecimento local de locutor). entity=None = voz desconhecida."""
+    """Quem a voz diz que está falando (reconhecimento local de locutor). entity=None = o robô não sabe quem fala."""
 
     entity: Entity | None
     score: float | None
-    via: str  # "voz" | "câmera" (associação) | "voz (incerto)" | "aparelho:câmera" | "aparelho:voz" | "aparelho" (dono do aparelho)
+    # "voz" | "câmera" (associação) | "aparelho:câmera" | "aparelho:voz" | "aparelho" (dono do aparelho) e, sem saber quem é:
+    # "voz (incerto)" (parece `guess`) | "voz (não conferida)" (fala curta ou sem áudio) | "voz (fora da câmera)" (não é quem a câmera mostra)
+    via: str
     ts: float
     unknown: bool = False
+    guess: Entity | None = None  # com quem a voz parece, sem certeza
 
     def fresh(self, ttl_s: float, now: float | None = None) -> bool:
         return ((now or time.time()) - self.ts) <= ttl_s
@@ -102,19 +110,25 @@ class Agent:
         router: Router,
         safety: SafetyGuard | None = None,
         session_id: str | None = None,
+        remote_llm: RemoteFirstChat | None = None,
+        big_llm: ChatClient | None = None,
     ) -> None:
         self.s = settings
         self.store = store
         self.embedder = embedder
         self.local = local_llm
         self.cloud = cloud_llm
+        self.remote = remote_llm  # o Qwen grande no Modal (com o local de reserva): só a conversa passa por ele
+        self.big = big_llm  # o segundo modelo local, maior (ROBO_LOCAL_BIG_MODEL): só o roteador de modelos o chama
         self.router = router
+        # roteador de modelos: qualquer decisão escolhe o nível (local, local maior, remoto, nuvem) e sobe quando precisa
+        self.models = ModelRouter(self)
         self.safety = safety or NoopSafety()
         self.session_id = session_id or uuid.uuid4().hex[:12]
         self.kb = KnowledgeBase(store, embedder, settings)
         self.owner = self.kb.ensure_owner()  # nó do dono no grafo (migra bancos antigos)
         self.recall = Recall(store, embedder, settings, kb=self.kb)
-        self.consolidator = Consolidator(store, embedder, local_llm, settings, kb=self.kb)
+        self.consolidator = Consolidator(store, embedder, self.models.client("sono"), settings, kb=self.kb)
         self.turns = 0
         self.last_reply: Reply | None = None
         self.presence: list[Presence] = []
@@ -130,7 +144,7 @@ class Agent:
         self.on_profile_change: list[Callable[[Profile, Profile], None]] = []
         # sentimento (voz + texto + imagem) e modo parental
         self.affect = AffectEngine()
-        self.parental = ParentalService(store, self.kb, local_llm, settings)
+        self.parental = ParentalService(store, self.kb, self.models.client("parental"), settings)
         # as emoções do próprio robô (por pessoa) e a fusão dos sentidos (visão x audição)
         self.emotion = EmotionEngine(store, settings)
         self.senses = Senses(self)
@@ -180,9 +194,18 @@ class Agent:
         self.loop = loop
         if not isinstance(self.local, GatedChat):  # idempotente: ligar duas vezes não embrulha duas vezes
             self.local = loop.gated(self.local)
-        self.consolidator.llm = self.local
-        if getattr(self.parental, "llm", None) is not None:
-            self.parental.llm = self.local
+        gate = getattr(loop, "model_gate", None)
+        if gate is not None:  # um pedido por vez no Ollama do Mac; vários quando o cérebro local é um vLLM do dono (ROBO_LOCAL_CONCURRENCY)
+            gate.capacity = max(1, int(getattr(self.s, "local_concurrency", 1) or 1))
+        if getattr(self.s, "local_backend", "") == "vllm" and isinstance(self.local, GatedChat):
+            self.local.RETRIES = dict.fromkeys(GatedChat.RETRIES, 0)
+            self.local.TIMEOUTS = {p: min(t, float(self.s.local_timeout_s)) for p, t in GatedChat.TIMEOUTS.items()}
+        if self.big is not None and not isinstance(self.big, GatedChat):  # o local maior disputa a MESMA faixa do pequeno
+            self.big = loop.gated(self.big)
+            self.big.RETRIES = dict.fromkeys(GatedChat.RETRIES, 0)  # sem repetir: ele segura a faixa por até um minuto
+        # o sono e o modo parental chamam pelo roteador de modelos (`self.models.client(...)`), que lê `self.local` na hora
+        if self.remote is not None:  # o remoto dormindo cai no local pela faixa, como qualquer fala
+            self.remote.fallback = self.local
         if isinstance(self.safety, Qwen3GuardSafety) and not isinstance(self.safety.llm, GatedChat):
             self.safety.llm = loop.gated(self.safety.llm)
         # tarefas que falham com erro do código (não transitório) vão para o vigia do pipeline de código
@@ -205,6 +228,10 @@ class Agent:
             self.evolver.start()
         if self.tools is not None and self.s.tools_enabled:
             self.tools.reminders.start()  # lembretes e timers tocam na hora
+            if getattr(self.tools, "watch", None) is not None:
+                self.tools.watch.start()  # vigias: o movimento das câmeras da casa acorda o Bip
+        if self.remote is not None and self.s.remote_wake_on_start and self.profile.allows_cloud:
+            self.remote.wake()  # a GPU leva 1-3 min para subir: começa já, enquanto as primeiras falas vão para o local
         if self.selfcode is not None and not self._selfcode_booted:
             self._selfcode_booted = True
             try:
@@ -214,8 +241,12 @@ class Agent:
 
     def stop_background(self) -> None:
         self.evolver.stop()
+        if self.remote is not None:
+            self.remote.stop()
         if self.tools is not None:
             self.tools.reminders.stop()
+            if getattr(self.tools, "watch", None) is not None:
+                self.tools.watch.stop()
         if self.selfcode is not None:
             self.selfcode.stop(timeout=2.0)
 
@@ -305,16 +336,37 @@ class Agent:
             self.store.add_fact(Fact(id=None, layer="self", text=text, kind="fato", importance=2), vec)
         self.store.set_meta("self_seeded", "1")
 
+    def embed_query(self, text: str):
+        """O vetor de uma fala para gravar/buscar, ou None: vetores desligados (memória de outro embedder) ou embedder fora do ar."""
+        if not getattr(self.recall, "vector_ok", True):
+            return None
+        try:
+            return self.embedder.embed([text], kind="query")[0]
+        except Exception:  # noqa: BLE001 - a fala é gravada sem vetor (a reindexação preenche depois)
+            return None
+
     @property
     def cloud_available(self) -> bool:
         return self.cloud is not None
+
+    def _talker(self) -> ChatClient:
+        """Quem responde a conversa: o Qwen grande no Modal (que cai no local quando está dormindo) ou o local.
+        No nível mínimo de inteligência ("só local") nada sai de casa."""
+        if self.remote is not None and self.profile.allows_cloud:
+            return self.remote
+        return self.local
+
+    @property
+    def remote_awake(self) -> bool:
+        return self.remote is not None and self.remote.awake and self.profile.allows_cloud
 
     @property
     def speaker(self) -> Entity:
         """Quem está falando com o robô.
 
         Ordem: a voz reconhecida há pouco (vale mesmo com várias pessoas na sala) > a única pessoa
-        identificada pela câmera > o dono.
+        identificada pela câmera > o dono. O dono é só o padrão de quem digita no notebook: numa fala que a voz
+        não confirmou, `speaker_is_unknown` diz que o robô não sabe quem é (e ninguém é tratado como o dono).
         """
         vs = self.voice_speaker
         if vs is not None and vs.entity is not None and vs.fresh(self.s.voice_id_ttl_s):
@@ -326,11 +378,13 @@ class Agent:
 
     @property
     def speaker_is_unknown(self) -> bool:
-        """A voz é de alguém que o robô ainda não conhece (e a câmera não resolve)."""
+        """O robô não sabe quem está falando: a voz é desconhecida, duvidosa ou não deu para conferir (e a câmera não resolve)."""
         vs = self.voice_speaker
         if vs is None or not vs.unknown or not vs.fresh(self.s.voice_id_ttl_s):
             return False
         if vs.via.startswith("aparelho"):  # pelo celular: quem a câmera do notebook vê não é quem está falando
+            return True
+        if vs.via == "voz (fora da câmera)":  # a voz não é de quem a câmera mostra: a câmera não resolve
             return True
         known = [p.entity for p in self.presence if p.entity is not None and p.via == "câmera"]
         return len(known) != 1
@@ -344,14 +398,16 @@ class Agent:
             if vs.entity is not None and vs.entity.id == sp.id:
                 return {"id": sp.id, "name": sp.name, "via": vs.via, "score": vs.score, "unknown": False}
             if vs.unknown and self.speaker_is_unknown:
-                return {"id": None, "name": None, "via": vs.via if vs.via.startswith("aparelho") else "voz", "score": vs.score, "unknown": True}
+                return {"id": None, "name": None, "via": vs.via, "score": vs.score, "unknown": True,
+                        "guess": vs.guess.name if vs.guess is not None else None}
         known = [p.entity for p in self.presence if p.entity is not None and p.via == "câmera"]
         via = "câmera" if len(known) == 1 and known[0].id == sp.id else "padrão"
         return {"id": sp.id, "name": sp.name, "via": via, "score": None, "unknown": False}
 
-    def set_voice_speaker(self, entity: Entity | None, score: float | None = None, *, via: str = "voz", unknown: bool = False) -> None:
+    def set_voice_speaker(self, entity: Entity | None, score: float | None = None, *, via: str = "voz", unknown: bool = False,
+                          guess: Entity | None = None) -> None:
         """Resultado do reconhecimento de voz. Quem é reconhecido pela voz entra na presença (pode estar fora do quadro)."""
-        self.voice_speaker = VoiceSpeaker(entity=entity, score=score, via=via, ts=time.time(), unknown=unknown)
+        self.voice_speaker = VoiceSpeaker(entity=entity, score=score, via=via, ts=time.time(), unknown=unknown, guess=guess)
         if via.startswith("aparelho"):  # falando por um celular/tablet: sabe quem é, mas a pessoa pode nem estar na sala
             return
         self.channel_note = None
@@ -374,10 +430,28 @@ class Agent:
         info = self.speaker_info
         if self.presence:
             lines.append("- Na sua frente agora: " + ", ".join(p.label for p in self.presence) + ".")
-        if info["unknown"] and info["via"].startswith("aparelho"):
+        if info["unknown"] and info["via"] == "aparelho:voz":
+            lines.append("- Quem está falando com você (por um celular/tablet) NÃO foi reconhecido: a voz não é de ninguém que você conhece "
+                         "e a câmera do aparelho não mostra um rosto conhecido. Se a pessoa ainda não disse quem é, pergunte o nome com "
+                         "naturalidade; não a trate como " + self.owner.name + " nem como o dono do aparelho.")
+        elif info["unknown"] and info["via"].startswith("aparelho"):
             lines.append("- Quem está falando com você (por um celular/tablet) ainda NÃO foi reconhecido: a câmera do aparelho mostra alguém "
                          "que você não conhece, ou não mostra ninguém e o aparelho não é de ninguém que você saiba. Se a pessoa ainda não disse "
                          "quem é, pergunte o nome com naturalidade; não a trate como " + self.owner.name + ".")
+        elif info["unknown"] and info["via"] == "voz (incerto)" and info.get("guess"):
+            lines.append(f"- A voz de quem está falando PARECE a de {info['guess']}, mas você NÃO tem certeza, e a câmera não mostra uma pessoa "
+                         f"conhecida sozinha para confirmar. Não afirme que é {info['guess']}: se perguntarem 'quem sou eu' ou pedirem algo pessoal, "
+                         f"diga que a voz parece a de {info['guess']} mas que não deu para ter certeza, e peça para a pessoa confirmar quem é ou "
+                         "aparecer na câmera. Até lá, converse normalmente, sem tratar a pessoa pelo nome.")
+        elif info["unknown"] and info["via"] == "voz (não conferida)":
+            lines.append("- Você NÃO conseguiu conferir quem está falando agora: a fala foi curta demais para reconhecer a voz (ou o áudio não "
+                         "chegou) e a câmera não mostra uma pessoa conhecida sozinha. Não presuma que é " + self.owner.name + ". Converse "
+                         "normalmente, sem tratar a pessoa pelo nome; se perguntarem 'quem sou eu' ou pedirem algo pessoal, diga com naturalidade "
+                         "que não deu para reconhecer a voz nessa fala curta e peça para falar um pouco mais ou aparecer na câmera.")
+        elif info["unknown"] and info["via"] == "voz (fora da câmera)":
+            lines.append("- A voz de quem está falando NÃO é a de quem a câmera mostra (essa pessoa está de boca parada): é outra pessoa, fora do "
+                         "quadro, e você não reconheceu a voz dela. Se ela ainda não se apresentou, pergunte o nome com naturalidade; "
+                         "não a trate como " + self.owner.name + ".")
         elif info["unknown"]:
             lines.append("- A voz de quem está falando NÃO é de ninguém que você conhece (ou é a primeira vez que a ouve). "
                          "Se a pessoa ainda não se apresentou, pergunte o nome com naturalidade; não a trate como " + self.owner.name + ".")
@@ -562,14 +636,16 @@ class Agent:
             cloud_ok = self.cloud_available and self.profile.allows_cloud
             tool_ctx = self._tool_context(source)
             decision = self.router.decide(
-                user_text, recall.query_vec,
+                user_text, recall.query_vec if recall.query_vec is not None else np.zeros(1, dtype=np.float32),  # sem embedding: heurística
                 mem_top=recall.top_similarity, mem_hits=len(recall.facts),
                 entities=len(recall.mentions.entities), cloud_available=cloud_ok,
                 intelligence=self.profile.intelligence,
             )
             history = self._history()  # antes de gravar a fala atual, para não duplicá-la
-            if decision.route != "cloud" and tool_ctx is not None and cloud_ok and self.cloud is not None and self.s.tools_text_cloud:
+            if (decision.route != "cloud" and tool_ctx is not None and cloud_ok and self.cloud is not None and self.s.tools_text_cloud
+                    and not (self.remote_awake and self.s.remote_tools)):
                 # pedido de ferramenta (lembrete, tempo, busca…) vai para a nuvem: o modelo local pequeno promete e não chama
+                # (o Qwen grande do Modal, acordado, usa ferramentas direito — aí o pedido fica com ele)
                 from brain.tools.select import wants_tools
 
                 prev = next((m["content"] for m in reversed(history) if m["role"] == "user"), None)
@@ -596,20 +672,40 @@ class Agent:
             else:
                 thinking = decision.route == "local_think"
                 max_tok = self.s.local_think_max_tokens if thinking else self.s.local_max_tokens
-                if tool_ctx is not None:
-                    from brain.tools.loop import chat_with_tools
+                ran: list[dict] = []  # ferramentas que já agiram neste turno (para a queda não as repetir)
+                try:
+                    if tool_ctx is not None:
+                        from brain.tools.loop import chat_with_tools
 
-                    res, used = chat_with_tools(self.local, local_messages, self.tools, tool_ctx, kind="text",  # type: ignore[arg-type]
-                                                max_rounds=self.s.tools_max_rounds, thinking=thinking, max_tokens=max_tok)
-                    used_tools.extend(used)
-                else:
-                    res = self.local.chat(local_messages, thinking=thinking, max_tokens=max_tok)  # type: ignore[arg-type]
-                raw, model = res.text, res.model
+                        res, used = chat_with_tools(self._talker(), local_messages, self.tools, tool_ctx, kind="text",  # type: ignore[arg-type]
+                                                    max_rounds=self.s.tools_max_rounds, thinking=thinking, max_tokens=max_tok,
+                                                    on_call=lambda n, _a, out: ran.append({"name": n, "ok": bool(out and out.ok),
+                                                                                           "summary": getattr(out, "summary", "") or ""}))
+                        used_tools.extend(used)
+                    else:
+                        res = self._talker().chat(local_messages, thinking=thinking, max_tokens=max_tok)  # type: ignore[arg-type]
+                    raw, model = res.text, res.model
+                except Exception:  # noqa: BLE001 - o cérebro local não respondeu (servidor fora do ar, GPU subindo, rede)
+                    if self.cloud is None or not cloud_ok:
+                        raise
+                    # a pergunta vai para a nuvem pelo caminho de sempre (contexto reduzido, sem fatos privados, nomes trocados):
+                    # o prompt local, com a memória inteira, nunca é o que sai
+                    raw = HELP_MARKER
+                    decision = RouteDecision(route=decision.route, probs=decision.probs, source=decision.source,
+                                             reasons=[*decision.reasons, "cérebro local não respondeu → nuvem"])
                 if HELP_MARKER in raw and self.cloud is not None and cloud_ok:
                     escalated = True
                     with self.lock:
                         cloud_messages, cloud_ctx = self._cloud_messages(user_text, recall, history, child)
-                    raw, model = self._chat_cloud(cloud_messages, cloud_ctx, tool_ctx, used_tools)
+                    cloud_tools = tool_ctx
+                    if ran and not used_tools:  # o local caiu DEPOIS de agir: a nuvem só redige a resposta, sem repetir nada
+                        used_tools.extend(ran)
+                        cloud_tools = None
+                        done = ", ".join(dict.fromkeys(r["name"] for r in ran))
+                        cloud_messages = [*cloud_messages[:-1], {"role": "system", "content": f"(Você já executou neste turno: {done}. "
+                                                                 "Não repita; só confirme à pessoa o que foi feito, em poucas palavras.)"},
+                                          cloud_messages[-1]]
+                    raw, model = self._chat_cloud(cloud_messages, cloud_ctx, cloud_tools, used_tools)
                 elif HELP_MARKER in raw:
                     raw = raw.replace(HELP_MARKER, "").strip()
         finally:
@@ -629,6 +725,8 @@ class Agent:
             latency = time.perf_counter() - t0
             self.store.add_episode(self.session_id, "robot", text)
             route = "cloud" if use_cloud or escalated else decision.route
+            self.models.note("conversa", "nuvem" if route == "cloud" else "remoto" if (self.remote is not None and model == self.remote.model) else "local",
+                             latency, escalated=escalated)  # a conversa tem o caminho próprio; aqui ela só entra na conta
             turn_id = None
             if self.s.router_log_enabled:
                 turn_id = self.store.log_turn(self.session_id, user_text, route, decision.probs, model, latency, escalated,
@@ -769,7 +867,7 @@ class Agent:
             messages = self._local_messages(instruction, recall, self._history()[-4:])
         self.inflight += 1
         try:
-            res = self.local.chat(messages, thinking=False, max_tokens=self.s.local_max_tokens)
+            res = self._talker().chat(messages, thinking=False, max_tokens=self.s.local_max_tokens)
         finally:
             self.inflight -= 1
         with self.lock:
@@ -839,7 +937,7 @@ class Agent:
             report = self.consolidator.run(session_id=None, lock=self.lock)
             if self.s.robot_emotions_enabled and sum(1 for e in pending if e.role == "user") >= 6:
                 try:  # o robô repensa o jeito de lidar com cada pessoa (estilo por pessoa), com limites
-                    notes = self.emotion.reflect(self.local, transcript, self.s.robot_name,
+                    notes = self.emotion.reflect(self.models.client("reflexao"), transcript, self.s.robot_name,
                                                  lambda name: self.kb.resolve_person(name, speaker=self.owner, create=False) if name else None,
                                                  lock=self.lock)
                     report.merges += [m for m in notes if m.startswith("estilo")]
@@ -883,6 +981,10 @@ def build_agent(settings: Settings | None = None, *, session_id: str | None = No
     embedder = build_embedder(s)
     local = build_local_client(s)
     cloud = build_cloud_client(s)
+    remote_client = build_remote_client(s)
+    remote = (RemoteFirstChat(remote_client, local, think_max_tokens=s.remote_think_max_tokens, wake_timeout_s=s.remote_wake_timeout_s)
+              if remote_client is not None else None)
+    big = build_local_big_client(s)
     router = Router(s, embed_name=embedder.name)
     router.load()
     safety: SafetyGuard = NoopSafety()
@@ -892,4 +994,10 @@ def build_agent(settings: Settings | None = None, *, session_id: str | None = No
             flavor="openai_compat", timeout_s=s.local_timeout_s, default_max_tokens=40, default_temperature=0.0,
         )
         safety = Qwen3GuardSafety(guard_llm)
-    return Agent(s, store, embedder, local, cloud, router, safety=safety, session_id=session_id)
+    from brain.memory.reindex import embed_mismatch
+
+    warning = embed_mismatch(store, embedder)  # antes do Agent: num banco novo, os fatos semeados já nascem com o nome certo
+    agent = Agent(s, store, embedder, local, cloud, router, safety=safety, session_id=session_id, remote_llm=remote, big_llm=big)
+    agent.embed_warning = warning  # vetores de outro embedder: busca por sentido desligada até reindexar
+    agent.recall.vector_ok = warning is None
+    return agent

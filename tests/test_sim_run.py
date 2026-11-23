@@ -172,3 +172,98 @@ def test_selfcode_announce_waits_for_turn_and_restart_stops_loop(settings, store
     sim.agent.selfcode.restart_handler("aplicar a proposta #1")
     assert sim.running is False and sim.restart_reason == "aplicar a proposta #1" and sim.state.mode == "thinking"
     sim.agent.selfcode.close()
+
+
+class FakeMesh:
+    """O que a placa da malha recebe do simulador (`MeshBridge.on_reply` / `on_unheard`)."""
+
+    def __init__(self):
+        self.replies, self.unheard = [], []
+
+    def on_reply(self, reply, task=None):
+        self.replies.append((reply.text, dict(task.meta) if task is not None else {}))
+
+    def on_unheard(self, origin, error=""):
+        self.unheard.append((origin, error))
+
+
+def test_board_voice_turn_sends_the_reply_back_to_the_board(settings, store, embedder, _stop_loops):
+    local = FakeChatClient(queue=["[feliz] Oi Leo!"])
+    tts = FakeTTS()
+    sim = _sim(settings, store, embedder, local, stt=None, tts=tts, registry=_stop_loops)
+    sim.mesh = FakeMesh()
+    sim._handle_audio(np.ones(16000, dtype=np.float32) * 0.1, 16000, FakeSTT("oi Bip"), "placa")
+    assert sim.drain(5.0)
+    assert sim.mesh.replies == [("Oi Leo!", sim.mesh.replies[0][1])] and sim.mesh.replies[0][1]["origin"] == "placa"
+    assert tts.spoken == ["Oi Leo!"] and sim.mesh.unheard == []
+
+
+def test_notebook_voice_turn_has_no_board_origin(settings, store, embedder, _stop_loops):
+    local = FakeChatClient(queue=["[feliz] Oi!"])
+    sim = _sim(settings, store, embedder, local, stt=FakeSTT("oi"), tts=FakeTTS(), registry=_stop_loops)
+    sim.mesh = FakeMesh()
+    sim._handle_audio(np.ones(16000, dtype=np.float32) * 0.1)
+    assert sim.drain(5.0)
+    assert len(sim.mesh.replies) == 1 and "origin" not in sim.mesh.replies[0][1]
+
+
+def test_board_voice_turn_that_is_not_understood_tells_the_board(settings, store, embedder, _stop_loops):
+    sim = _sim(settings, store, embedder, FakeChatClient(), tts=FakeTTS(), registry=_stop_loops)
+    sim.mesh = FakeMesh()
+    sim._handle_audio(np.ones(16000, dtype=np.float32) * 0.1, 16000, FakeSTT(""), "placa")
+    assert sim.drain(5.0)
+    assert sim.mesh.unheard == [("placa", "")] and sim.state.mode == "idle"
+
+    class Broken:
+        def transcribe(self, audio, sample_rate=16000):
+            raise ConnectionError("sem internet")
+
+    sim._handle_audio(np.ones(16000, dtype=np.float32) * 0.1, 16000, Broken(), "placa")
+    assert sim.drain(5.0)
+    origin, error = sim.mesh.unheard[-1]
+    assert origin == "placa" and "ConnectionError" in error and sim.state.mode == "idle"
+
+
+def test_board_text_job_carries_the_origin(settings, store, embedder, _stop_loops):
+    local = FakeChatClient(queue=["[feliz] São dez horas."])
+    sim = _sim(settings, store, embedder, local, tts=FakeTTS(), registry=_stop_loops)
+    sim.mesh = FakeMesh()
+    sim._respond("que horas são?", source="voz", meta={"origin": "placa"})
+    assert sim.drain(5.0)
+    assert sim.mesh.replies and sim.mesh.replies[0][1]["origin"] == "placa"
+
+
+def test_a_broken_board_does_not_break_the_reply(settings, store, embedder, _stop_loops):
+    class Boom:
+        def on_reply(self, reply, task=None):
+            raise RuntimeError("placa caiu")
+
+    local = FakeChatClient(queue=["[feliz] Oi!"])
+    tts = FakeTTS()
+    sim = _sim(settings, store, embedder, local, stt=FakeSTT("oi"), tts=tts, registry=_stop_loops)
+    sim.mesh = Boom()
+    sim._handle_audio(np.ones(16000, dtype=np.float32) * 0.1)
+    assert sim.drain(5.0) and tts.spoken == ["Oi!"]
+
+
+def test_board_audio_is_not_mixed_with_the_notebook_camera(settings, store, embedder, _stop_loops):
+    sim = _sim(settings, store, embedder, FakeChatClient(queue=["[feliz] Oi!"]), tts=FakeTTS(), registry=_stop_loops)
+    seen = {}
+
+    class VoiceId:
+        def observe_turn(self, audio, sr, known, unknown):
+            seen["camera"] = (known, unknown)
+            from types import SimpleNamespace
+
+            return SimpleNamespace(decision="curto", changed_speaker=False)
+
+    sim.agent.voiceid = VoiceId()
+    sim.linker.set_last_audio = lambda audio, sr: seen.setdefault("last_audio", True)
+    sim.agent.set_presence([store.upsert_entity("Larissa", relation="noiva")])  # quem a câmera do notebook vê
+    for p in sim.agent.presence:
+        p.via = "câmera"
+    sim._handle_audio(np.ones(16000, dtype=np.float32) * 0.1, 16000, FakeSTT("oi"), "placa")
+    assert seen == {"camera": ([], 0)}  # só pela voz, e o áudio da placa não fica para um "/voz Nome"
+    sim._handle_audio(np.ones(16000, dtype=np.float32) * 0.1, 16000, FakeSTT("oi"))
+    assert seen["last_audio"] is True and len(seen["camera"][0]) == 1
+    assert sim.drain(5.0)

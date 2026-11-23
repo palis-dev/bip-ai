@@ -129,9 +129,23 @@ def relation_json(agent: Agent, r: Relation, entities: dict[int, Entity]) -> dic
 
 
 # ----------------------------------------------------------------------------- app
-def create_app(agent: Agent, sim: Any | None = None, bus: EventBus | None = None, home: Any | None = None) -> FastAPI:
+class FreshStatic(StaticFiles):
+    """Os arquivos do app e do painel, sempre revalidados (`Cache-Control: no-cache` → o navegador pergunta e leva um 304).
+
+    Sem regra de cache o navegador decide sozinho por quanto tempo guarda um arquivo — 10% da idade dele: um `app.js` de uma
+    semana ficava 19 horas valendo, e uma mudança no Bip (aplicada, reiniciado) não chegava à tela de quem já tinha aberto o app."""
+
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
+def create_app(agent: Agent, sim: Any | None = None, bus: EventBus | None = None, home: Any | None = None, boards: Any | None = None) -> FastAPI:
     """`/` é o app do Bip (qualquer aparelho); `/painel` é o painel completo do dono. `home` (HomeContext) liga o modo casa:
-    aparelhos pareados pela rede, HTTPS, câmera emprestada (ver `brain/home`)."""
+    aparelhos pareados pela rede, HTTPS, câmera emprestada (ver `brain/home`). `boards` (BoardManager): o gerente das placas;
+    sem ele, as rotas usam o `sim.boards` do momento do pedido."""
+    from brain.boards.api import boards_summary, install_boards
     from brain.home.api import install_home
 
     app = FastAPI(title="robo painel", version="1.0", docs_url="/api/docs", redoc_url=None)
@@ -142,6 +156,28 @@ def create_app(agent: Agent, sim: Any | None = None, bus: EventBus | None = None
     from brain.web import panel_tools
 
     panel_tools.register(app, bus)
+    # placas (ESP e sensores): o gerente é buscado a cada pedido — no robo-sim o painel sobe antes dos links
+    get_boards = (lambda: boards) if boards is not None else (lambda: getattr(sim, "boards", None))
+    if boards is not None:  # gerente passado direto (sem o simulador para ligar): os avisos dele saem neste barramento
+        boards.publish = bus.publish
+    install_boards(app, bus, get_boards)
+    # câmeras da casa: o cadastro é o da ferramenta `camera` (agent.tools.cameras), buscado a cada pedido
+    from brain.home.ipcam_api import cameras_summary, install_cameras
+
+    get_cameras = lambda: getattr(getattr(agent, "tools", None), "cameras", None)  # noqa: E731
+    install_cameras(app, get_cameras)
+    # malha LoRa: a ponte mora no simulador (sim.mesh), buscada a cada pedido — a placa pode ligar depois do painel
+    from brain.mesh.api import install_mesh, mesh_summary
+
+    get_mesh = lambda: getattr(sim, "mesh", None)  # noqa: E731
+    install_mesh(app, get_mesh)
+    # Casa 3D: a planta da casa a partir de um vídeo (brain/map3d); o serviço é o da ferramenta `mapa_casa` (agent.tools.maps)
+    from brain.map3d.api import install_map3d, maps_summary
+
+    get_maps = lambda: getattr(getattr(agent, "tools", None), "maps", None)  # noqa: E731
+    if get_maps() is not None:
+        get_maps().publish = bus.publish
+    install_map3d(app, get_maps)
 
     if not any(cb.__name__ == "_affect_to_bus" for cb in agent.affect.listeners):
         def _affect_to_bus(state) -> None:
@@ -169,6 +205,9 @@ def create_app(agent: Agent, sim: Any | None = None, bus: EventBus | None = None
 
     # pipeline de código (thread própria) → painel ao vivo
     sc = getattr(agent, "selfcode", None)
+    # uma imagem de câmera saiu do notebook (só acontece com a chave do dono): o painel fica sabendo na hora
+    agent.models.on_image_out = lambda entry: bus.publish("modelos", {"kind": "imagem_saiu", **entry})
+
     if sc is not None and not any(getattr(cb, "__name__", "") == "_selfcode_to_bus" for cb in sc.listeners):
         def _selfcode_to_bus(ev: dict) -> None:
             bus.publish("selfcode", ev, keep=ev.get("kind") != "stage")
@@ -181,8 +220,12 @@ def create_app(agent: Agent, sim: Any | None = None, bus: EventBus | None = None
         agent.body.on_command.append(lambda e: bus.publish("body", {"kind": "cmd", "line": e["line"], "ts": e["ts"]}))
         agent.body.on_telemetry.append(lambda t: bus.publish("body", {"kind": "pose", **t}, keep=False))
         if sim is None:
+            import weakref
+
+            alive = weakref.ref(app)  # sem o app (um teste que acabou), o laço sai em vez de ficar para sempre
+
             def _tick_body() -> None:
-                while True:
+                while alive() is not None:
                     try:
                         agent.body.tick()
                     except Exception:  # noqa: BLE001
@@ -202,6 +245,7 @@ def create_app(agent: Agent, sim: Any | None = None, bus: EventBus | None = None
     # -------------------------------------------------------------- estado
     @app.get("/api/state")
     def state() -> dict:
+        boards_now = boards_summary(get_boards)  # fora do cadeado do agente (lista a USB)
         with agent.lock:
             st = agent.affect.state(speaker=agent.speaker.name)
             face = getattr(sim, "state", None)
@@ -221,6 +265,12 @@ def create_app(agent: Agent, sim: Any | None = None, bus: EventBus | None = None
                                       "slow_jobs": rt.stats.slow_jobs, "last_error": (rt.stats.errors[-1] if rt.stats.errors else None)}
                                      if rt is not None else None)},
                 "cloud": {"available": agent.cloud_available, "model": s.cloud_model, "allowed": agent.profile.allows_cloud},
+                "remote": agent.remote.status() if agent.remote is not None else None,
+                "boards": boards_now,
+                "cameras": cameras_summary(get_cameras),
+                "mesh": mesh_summary(get_mesh),
+                "models": agent.models.brief(),  # roteador de modelos: chamadas, subidas e imagens que saíram (contadores em memória)
+                "casa3d": maps_summary(get_maps),
                 "local_model": s.local_model, "embed_model": s.embed_model, "router": "modelo" if agent.router.loaded else "heurística",
                 "counts": {"facts": agent.store.count_facts(), "documents": agent.store.count_documents(),
                            "people": len([e for e in agent.store.list_entities() if not e.placeholder]), "episodes": agent.store.count_episodes(),
@@ -811,6 +861,21 @@ def create_app(agent: Agent, sim: Any | None = None, bus: EventBus | None = None
         model = agent.local.snapshot() if hasattr(agent.local, "snapshot") else None
         return {"enabled": True, **lp.snapshot(), "model": model}
 
+    @app.get("/api/models")
+    def models_state(bench: int = 0) -> dict:
+        """Roteador de modelos: os níveis (e por que cada um está ou não disponível), a política por decisão, os contadores
+        por decisão × nível e as últimas imagens que saíram do notebook. Não pega o cadeado do agente. `?bench=1` mede uma escolha."""
+        out = agent.models.snapshot()
+        if bench:
+            import time as _time
+
+            pick, n = agent.models.pick, 20_000
+            t0 = _time.perf_counter()
+            for _ in range(n):
+                pick("camera.achou", image=True, outside=True)
+            out["pick_us"] = round((_time.perf_counter() - t0) / n * 1e6, 2)
+        return out
+
     @app.post("/api/loop/cancel/{task_id}")
     def loop_cancel(task_id: int) -> dict:
         lp = getattr(agent, "loop", None)
@@ -1019,6 +1084,40 @@ def create_app(agent: Agent, sim: Any | None = None, bus: EventBus | None = None
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
 
+    def _watch():
+        watch = getattr(_tools(), "watch", None)
+        if watch is None:
+            raise HTTPException(409, "as vigias das câmeras estão desligadas")
+        return watch
+
+    @app.get("/api/vigias")
+    def watch_state() -> dict:
+        """Vigias das câmeras (só o dono): câmeras ouvidas, o que cada uma já viu, as vigias e os registros delas."""
+        return _watch().status()
+
+    @app.post("/api/vigias/olhar")
+    def watch_look(body: dict = Body(default={})) -> dict:
+        """Olha agora por uma câmera e guarda a cena e os objetos — o mesmo que um movimento faria, sem avisar ninguém."""
+        from brain.home.ipcam import CameraError
+
+        watch = _watch()
+        cam = watch.hub.get(body.get("camera")) if watch.hub is not None else None
+        if cam is None:
+            raise HTTPException(404, "câmera não encontrada")
+        try:
+            return watch.update(cam)
+        except CameraError as exc:
+            raise HTTPException(502, str(exc)) from exc
+
+    @app.delete("/api/vigias/{rule_id}")
+    def watch_delete(rule_id: str) -> dict:
+        watch = _watch()
+        rule = next((r for r in watch.rules if r.id == rule_id), None)
+        if rule is None:
+            raise HTTPException(404, "vigia não encontrada")
+        watch.remove(rule)
+        return {"ok": True}
+
     @app.get("/api/tools/files/{path:path}", include_in_schema=False)
     def tools_file(path: str) -> FileResponse:
         reg = _tools()
@@ -1144,7 +1243,7 @@ def create_app(agent: Agent, sim: Any | None = None, bus: EventBus | None = None
     async def _errors(request: Request, exc: Exception) -> JSONResponse:  # noqa: ARG001
         return JSONResponse(status_code=500, content={"detail": f"{type(exc).__name__}: {exc}"})
 
-    app.mount("/static", StaticFiles(directory=str(STATIC)), name="static")
+    app.mount("/static", FreshStatic(directory=str(STATIC)), name="static")
     return app
 
 

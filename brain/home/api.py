@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import re
 import threading
 import time
 from dataclasses import dataclass, field
@@ -134,6 +135,10 @@ def install_home(app, agent, sim, bus, ctx: HomeContext | None = None) -> HomeCo
     voice = DeviceVoice(agent, s, perception, hub=ctx.hub, linker=linker, publish=lambda k, d: bus.publish(k, d))
     app.state.home = ctx
     app.state.home_voice = voice
+    if getattr(sim, "out", None) is not None:  # a nota da voz de cada fala aparece no terminal, como na voz do simulador
+        from rich.markup import escape
+
+        voice.note = lambda text: sim.out.put(("msg", f"[dim]{escape(text)}[/]"))
 
     def _owner_id() -> int | None:
         try:
@@ -182,8 +187,20 @@ def install_home(app, agent, sim, bus, ctx: HomeContext | None = None) -> HomeCo
 
     # ------------------------------------------------------------------ app (PWA)
     @app.get("/", include_in_schema=False)
-    def home_index() -> FileResponse:
-        return FileResponse(STATIC_HOME / "index.html", headers={"Cache-Control": "no-cache"})
+    def home_index() -> Response:
+        """A casca do app. Cada script e folha de estilo sai com a data do arquivo no endereço (`?v=…`): quem tem uma cópia
+        antiga guardada no navegador pega a nova na primeira vez que abrir, sem precisar limpar nada."""
+        static_root = STATIC_HOME.parent
+
+        def stamp(m: re.Match) -> str:
+            try:
+                version = int((static_root / m.group(2)[len("/static/"):]).stat().st_mtime)
+            except OSError:
+                return m.group(0)
+            return f'{m.group(1)}="{m.group(2)}?v={version}"'
+
+        html = re.sub(r'(src|href)="(/static/[^"?]+)"', stamp, (STATIC_HOME / "index.html").read_text(encoding="utf-8"))
+        return Response(html, media_type="text/html", headers={"Cache-Control": "no-cache"})
 
     @app.get("/manifest.webmanifest", include_in_schema=False)
     def manifest() -> Response:
@@ -449,6 +466,11 @@ def install_home(app, agent, sim, bus, ctx: HomeContext | None = None) -> HomeCo
                   "speaker": names.get(getattr(e, "speaker_id", None))} for e in eps if e.role in ("user", "robot")]
         return {"items": items}
 
+    def _busy() -> int:
+        from .doing import busy
+
+        return busy(agent)
+
     @app.get("/api/home/now")
     def now(request: Request) -> dict:
         """O que o app mostra no topo: quem o Bip vê (notebook), como ele está, e quem está na frente deste aparelho."""
@@ -463,8 +485,34 @@ def install_home(app, agent, sim, bus, ctx: HomeContext | None = None) -> HomeCo
         return {"presence": presence, "mood": mood, "scene": scene, "emotion": getattr(face, "emotion", "neutro") if face else "neutro",
                 "expression": getattr(face, "expression", "neutro") if face else "neutro",
                 "mode": getattr(face, "mode", "idle") if face else "idle", "eyes": ctx.eyes.to_dict() if ctx.eyes is not None else None,
-                "body": body.telemetry() if body is not None else None,
+                "body": body.telemetry() if body is not None else None, "busy": _busy(),
                 "sight": ctx.hub.view(w.device) if (ctx.hub is not None and w.device is not None) else None}
+
+    # ------------------------------------------------------------------ o que o Bip está fazendo (menu rápido da tela principal)
+    def _sees_detail(w: Who) -> bool:
+        """Este aparelho pode ver os nomes das tarefas (o que as pessoas pediram)? O notebook, o dono e quem o Bip reconheceu."""
+        if w.local or w.owner or ctx.hub is None or w.device is None:
+            return True
+        return ctx.hub.who(w.device).entity is not None
+
+    @app.get("/api/home/doing")
+    def doing(request: Request) -> dict:
+        """A fila do cérebro, as atividades, as vigias, os lembretes e quem usa o modelo — em palavras, para o app."""
+        from .doing import snapshot
+
+        w = who(request)
+        return {**snapshot(agent, detail=_sees_detail(w), owner=w.owner), "owner": w.owner}
+
+    @app.post("/api/home/doing/stop")
+    def doing_stop(request: Request, body: dict = Body(...)) -> dict:
+        from .doing import stop
+
+        w = who(request)
+        ok, text = stop(agent, str(body.get("ref") or ""), detail=_sees_detail(w), owner=w.owner)
+        if not ok:
+            raise HTTPException(409, text)
+        bus.publish("home", {"kind": "fazendo"})
+        return {"ok": True, "text": text}
 
     # ------------------------------------------------------------------ voz (Realtime pelo navegador)
     @app.post("/api/voice/session")
@@ -496,7 +544,7 @@ def install_home(app, agent, sim, bus, ctx: HomeContext | None = None) -> HomeCo
         w = who(request)
         role, text = body.get("role"), str(body.get("text", ""))
         if role == "user":
-            out = voice.user_text(text, w.device)
+            out = voice.user_text(text, w.device, spoken=bool(body.get("spoken")), turn=None if body.get("turn") is None else str(body.get("turn")))
             if voice.governed:  # a cada fala: o resumo do cérebro para ESTA resposta (memórias relevantes, regras, correção)
                 out["instructions"] = voice.instructions(w.device, brief_for=text)
             elif out.get("refresh"):
@@ -507,6 +555,33 @@ def install_home(app, agent, sim, bus, ctx: HomeContext | None = None) -> HomeCo
             out["expression"] = visual_expression(out.get("emotion", "neutro"), agent.profile)
             return out
         raise HTTPException(400, "role deve ser user ou robot")
+
+    @app.post("/api/voice/audio")
+    async def voice_audio(request: Request, turn: str | None = Query(None, max_length=40)) -> dict:
+        """O áudio de uma fala da voz natural. O WebRTC leva a voz direto à OpenAI; esta cópia (WAV, alguns segundos) é o que
+        deixa o notebook conferir de quem é a voz antes de a transcrição chegar. Não é guardada."""
+        data = await request.body()
+        if not data or len(data) > 8_000_000:
+            raise HTTPException(400, "áudio vazio ou grande demais")
+        w = who(request)
+        try:
+            audio = ctx.speech.decode(data)
+        except (ValueError, EOFError) as exc:
+            raise HTTPException(400, f"áudio inválido: {exc}") from exc
+        import anyio
+
+        def run() -> dict:
+            match = voice.heard(audio, 16000, w.device, turn=turn)
+            with agent.lock:
+                changed = voice.speaker_changed(w.device)
+                unknown = agent.speaker_is_unknown
+                name = None if unknown else agent.speaker.name
+            out = {"voice": match.to_dict() if match is not None else None, "speaker": name, "unknown": unknown}
+            if match is not None and changed:  # outra pessoa (ou ninguém conhecido): a sessão fica sabendo antes de responder
+                out["instructions"] = voice.instructions(w.device)
+            return out
+
+        return await anyio.to_thread.run_sync(run)
 
     @app.post("/api/voice/tool")
     def voice_tool(request: Request, body: dict = Body(...)) -> dict:
@@ -610,7 +685,7 @@ def install_home(app, agent, sim, bus, ctx: HomeContext | None = None) -> HomeCo
             raise HTTPException(400, f"áudio inválido: {exc}") from exc
 
         def run() -> tuple[str, Any]:
-            match = ctx.hub.note_voice(w.device, audio, 16000) if (ctx.hub is not None and w.device is not None) else None
+            match = voice.heard(audio, 16000, w.device)  # quem fala, pela voz: no aparelho e no próprio notebook
             return ctx.speech.transcribe(audio), match
 
         text, match = await anyio.to_thread.run_sync(run)
@@ -645,8 +720,12 @@ def install_home(app, agent, sim, bus, ctx: HomeContext | None = None) -> HomeCo
         return {"ok": True, "source": ctx.eyes.source if ctx.eyes is not None else None}
 
     # vigia: aparelho que sumiu falando não deixa o corpo "falando" para sempre; grava o que ficou pendente
+    import weakref
+
+    alive = weakref.ref(app)  # sem o app (um teste que acabou), a vigia sai em vez de ficar para sempre
+
     def _watch() -> None:
-        while True:
+        while alive() is not None:
             time.sleep(3.0)
             stale = [k for k, (m, ts) in list(ctx.voice_states.items()) if m != "idle" and time.time() - ts > 15]
             for k in stale:

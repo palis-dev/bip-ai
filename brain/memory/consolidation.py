@@ -264,6 +264,14 @@ class Consolidator:
         except Exception as exc:  # noqa: BLE001
             report.errors.append(f"extração: {exc}")
             return report
+        texts = [str(i.get("texto")) for i in (data.get("fatos") or []) if isinstance(i, dict) and i.get("texto")]
+        texts += [str(h.get("texto")) for h in (data.get("historias") or []) if isinstance(h, dict) and h.get("texto")]
+        if texts:
+            try:  # fora do cadeado: se os embeddings estão fora do ar, nada é gravado e as falas ficam para o próximo sono
+                self.embedder.embed(texts[:64], kind="document")
+            except Exception as exc:  # noqa: BLE001
+                report.errors.append(f"embeddings indisponíveis — as falas ficam para o próximo sono: {exc}")
+                return report
         with guard:
             self.kb.log.clear()
             self.ingest(data, ids, report)

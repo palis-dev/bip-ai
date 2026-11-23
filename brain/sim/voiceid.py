@@ -209,23 +209,32 @@ class VoiceMatch:
     enrolled_for: str | None = None  # nome de quem recebeu a amostra deste turno (associação/reforço)
     changed_speaker: bool = False
     suspicion: str | None = None  # "imitacao" quando os sentidos concluíram que é a pessoa da câmera com voz disfarçada
+    outcome: str | None = None  # o que o turno concluiu além da decisão: "continua" | "palpite" | "nao_conferida" | "fora_da_camera"
 
     def to_dict(self) -> dict:
         return {"decision": self.decision, "entity_id": self.entity_id, "name": self.name, "score": round(self.score, 3), "second": round(self.second, 3),
-                "speech_s": round(self.speech_s, 2), "enrolled_for": self.enrolled_for, "changed_speaker": self.changed_speaker, "suspicion": self.suspicion}
+                "speech_s": round(self.speech_s, 2), "enrolled_for": self.enrolled_for, "changed_speaker": self.changed_speaker, "suspicion": self.suspicion,
+                "outcome": self.outcome}
 
     def describe(self) -> str:
         if self.suspicion == "imitacao":
             return "voz disfarçada: é quem está na câmera fazendo outra voz"
+        if self.outcome == "fora_da_camera":
+            return "a voz não é de quem a câmera mostra: outra pessoa, fora do quadro"
         if self.decision == "conhecido":
             return f"voz de {self.name} ({self.score:.2f})"
         if self.decision == "incerto":
-            return f"voz parecida com {self.name} ({self.score:.2f}), sem certeza"
+            keeps = ": continua valendo quem já vinha falando" if self.outcome == "continua" else ", sem certeza"
+            return f"voz parecida com {self.name} ({self.score:.2f}){keeps}"
         if self.decision == "desconhecido":
             return f"voz desconhecida (melhor: {self.name} {self.score:.2f})" if self.name else "voz desconhecida"
         if self.decision == "sem_amostras":
             return "nenhuma voz cadastrada ainda"
-        return "fala curta demais para reconhecer"
+        if self.outcome == "continua":
+            return f"fala curta: continua {self.name}" if self.name else "fala curta: continua quem já vinha falando"
+        if self.outcome == "palpite":
+            return f"fala curta, parecida com a voz de {self.name} ({self.score:.2f}), sem certeza"
+        return "fala curta demais para reconhecer" + (": não deu para conferir quem fala" if self.outcome == "nao_conferida" else "")
 
 
 class VoiceIdentifier:
@@ -233,6 +242,10 @@ class VoiceIdentifier:
 
     MARGIN = 0.05  # vantagem mínima sobre o segundo colocado para dar "conhecido"
     UNKNOWN_GAP = 0.12  # abaixo de (limiar - gap) a voz é claramente de outra pessoa
+    COHERENT_GAP = 0.10  # amostra "pela câmera" abaixo de (limiar - gap) da voz que a pessoa apresentou não conta
+    NOT_SET = "voz (não conferida)"  # a fala não deu para conferir (curta ou sem áudio) e ninguém vinha falando
+    GUESS = "voz (incerto)"  # parece a voz de alguém, sem certeza
+    OFF_CAMERA = "voz (fora da câmera)"  # a voz não é de quem a câmera mostra
 
     def __init__(self, agent: "Agent", engine: SpeakerEngine, settings: Settings) -> None:
         self.agent, self.engine, self.s = agent, engine, settings
@@ -253,9 +266,39 @@ class VoiceIdentifier:
             self.log.append(f"embedding de voz falhou: {exc}")
             return None, secs
 
+    def suspects(self) -> dict[int, int]:
+        """Amostras associadas pela câmera que não se parecem com a voz que a própria pessoa apresentou: {id da amostra: pessoa}.
+
+        A associação automática guarda a voz do turno para quem a câmera mostra sozinho — e erra quando quem fala está fora
+        do quadro (outra pessoa, a TV). Essas amostras ficam fora da comparação; senão a voz de outra pessoa passa pela do dono.
+        """
+        by: dict[int, tuple[list[np.ndarray], list[tuple[int, np.ndarray]]]] = {}
+        for vid, eid, source, emb in self.agent.store.voice_samples(self.engine.name):
+            anchors, camera = by.setdefault(eid, ([], []))
+            if source == "camera":
+                camera.append((vid, emb))
+            else:
+                anchors.append(emb)
+        out: dict[int, int] = {}
+        for eid, (anchors, camera) in by.items():
+            if len(anchors) < 2 or not camera:
+                continue
+            centroid = np.mean(np.stack(anchors), axis=0)
+            centroid /= float(np.linalg.norm(centroid)) or 1.0
+            for vid, emb in camera:
+                if emb.shape == centroid.shape and float(emb @ centroid) < self.threshold - self.COHERENT_GAP:
+                    out[vid] = eid
+        return out
+
+    def trusted_samples(self, entity_id: int | None) -> int:
+        """Amostras da pessoa que contam na comparação (as suspeitas ficam de fora)."""
+        if entity_id is None:
+            return 0
+        return self.agent.store.count_voices(entity_id) - sum(1 for eid in self.suspects().values() if eid == entity_id)
+
     def match(self, emb: np.ndarray, speech_s: float = 0.0) -> VoiceMatch:
         store = self.agent.store
-        cands = store.match_voice(emb, engine=self.engine.name, top=10)
+        cands = store.match_voice(emb, engine=self.engine.name, top=10, skip=set(self.suspects()))
         if not cands:
             return VoiceMatch("sem_amostras", speech_s=speech_s)
         best_id, best = cands[0]
@@ -271,11 +314,30 @@ class VoiceIdentifier:
             decision = "incerto"
         return VoiceMatch(decision, entity_id=best_id, name=name, score=best, second=max(second, 0.0), speech_s=speech_s, candidates=cands)
 
-    def identify(self, audio: np.ndarray, sr: int) -> VoiceMatch:
-        emb, secs = self.embed(audio, sr)
+    def assess(self, audio: np.ndarray, sr: int) -> tuple[VoiceMatch, np.ndarray | None]:
+        """A voz do turno comparada com as conhecidas. O embedding só volta quando a fala dá para reconhecer e aprender.
+
+        Fala curta (entre voice_id_short_speech_s e voice_id_min_speech_s): a impressão é ruidosa demais para decidir quem é
+        — a mesma pessoa pontua de 0,3 a 0,55. Volta "curto" com o melhor palpite, que só serve para confirmar quem já vinha falando.
+        """
+        secs = speech_seconds(audio, sr)
+        if secs < min(self.s.voice_id_short_speech_s, self.s.voice_id_min_speech_s):
+            return VoiceMatch("curto", speech_s=secs), None
+        try:
+            emb = self.engine.embed(audio, sr)
+        except Exception as exc:  # noqa: BLE001 - o motor nunca derruba a conversa
+            self.log.append(f"embedding de voz falhou: {exc}")
+            emb = None
         if emb is None:
-            return VoiceMatch("curto", speech_s=secs)
-        return self.match(emb, secs)
+            return VoiceMatch("curto", speech_s=secs), None
+        m = self.match(emb, secs)
+        if secs < self.s.voice_id_min_speech_s:
+            m.decision = "curto"
+            return m, None
+        return m, emb
+
+    def identify(self, audio: np.ndarray, sr: int) -> VoiceMatch:
+        return self.assess(audio, sr)[0]
 
     # ------------------------------------------------------------- cadastro
     def enroll(self, entity: Entity, audio: np.ndarray | None = None, sr: int = WORK_SR, *, embedding: np.ndarray | None = None,
@@ -290,11 +352,22 @@ class VoiceIdentifier:
             if embedding is None:
                 return None
         store = self.agent.store
-        # evita amostras repetidas do mesmo turno e limita o total (as da câmera/reforço saem primeiro)
+        if source == "camera":  # a câmera diz quem está na frente, não quem fala: a amostra precisa parecer a voz que a pessoa apresentou
+            anchors = [emb for _, eid, src, emb in store.voice_samples(self.engine.name) if eid == entity.id and src != "camera"]
+            if len(anchors) >= 2:
+                centroid = np.mean(np.stack(anchors), axis=0)
+                centroid /= float(np.linalg.norm(centroid)) or 1.0
+                if embedding.shape == centroid.shape and float(embedding @ centroid) < self.threshold - self.COHERENT_GAP:
+                    self.log.append(f"voz não guardada para {entity.name}: não parece a voz que {entity.name} apresentou")
+                    return None
+        # evita amostras repetidas do mesmo turno e limita o total (as suspeitas e as da câmera/reforço saem primeiro)
         for _, eid, old in store.list_voices(self.engine.name):
             if eid == entity.id and float(old @ embedding) > 0.995:
                 return store.count_voices(entity.id)
         while store.count_voices(entity.id) >= self.s.voice_id_max_samples:
+            suspect = next((vid for vid, eid in self.suspects().items() if eid == entity.id), None)
+            if suspect is not None and store.delete_voice(suspect):
+                continue
             if not (store.delete_oldest_voice(entity.id, "camera") or store.delete_oldest_voice(entity.id, "reforco") or store.delete_oldest_voice(entity.id)):
                 break
         store.add_voice(entity.id, embedding, engine=self.engine.name, source=source, duration_s=None)
@@ -306,6 +379,38 @@ class VoiceIdentifier:
         return self.agent.store.delete_voices(entity.id) if entity.id is not None else 0
 
     # ------------------------------------------------------------- por turno
+    def _recent(self, entity_id: int | None = None) -> Entity | None:
+        """Quem a voz (ou a câmera, ou uma apresentação) confirmou há pouco neste canal — a conversa continua com essa pessoa."""
+        vs = self.agent.voice_speaker
+        if vs is None or vs.entity is None or vs.via.startswith("aparelho") or not vs.fresh(self.s.voice_id_carry_s):
+            return None
+        return vs.entity if entity_id is None or vs.entity.id == entity_id else None
+
+    def unverified_turn(self, m: VoiceMatch | None = None) -> VoiceMatch:
+        """Uma fala que não deu para conferir (curta demais, ou o áudio não chegou): não vale presumir que é o dono.
+
+        Continua valendo quem vinha falando há pouco — se a fala curta não destoa da voz dessa pessoa. Sem isso, o robô fica
+        sabendo que não sabe (a câmera ainda resolve, se mostrar uma pessoa conhecida sozinha).
+        """
+        m = m or VoiceMatch("curto")
+        agent = self.agent
+        if agent.store.count_voices() == 0:  # ninguém apresentou a voz ainda: não há com o que conferir
+            return m
+        heard = bool(m.candidates)  # deu para tirar uma impressão (ruidosa) da fala
+        recent = self._recent()
+        if recent is not None and (not heard or (m.entity_id == recent.id and m.score >= self.threshold - self.UNKNOWN_GAP)):
+            m.outcome, m.name = "continua", recent.name
+            return m
+        if heard and m.entity_id is not None and m.score >= self.threshold and (m.score - m.second) >= self.MARGIN:
+            guess = agent.store.get_entity(m.entity_id)
+            if guess is not None:
+                m.outcome = "palpite"
+                agent.set_voice_speaker(None, m.score, unknown=True, via=self.GUESS, guess=guess)
+                return m
+        m.outcome = "nao_conferida"
+        agent.set_voice_speaker(None, m.score if heard else None, unknown=True, via=self.NOT_SET)
+        return m
+
     def observe_turn(self, audio: np.ndarray, sr: int, camera_known: list[Entity] | None = None, camera_unknown: int = 0) -> VoiceMatch:
         """Fim de um turno de fala: reconhece a voz, define quem está falando e aprende quando dá.
 
@@ -313,30 +418,32 @@ class VoiceIdentifier:
         """
         camera_known = [e for e in (camera_known or []) if e is not None and e.id is not None]
         agent = self.agent
-        emb, secs = self.embed(audio, sr)
-        if emb is None:
-            m = VoiceMatch("curto", speech_s=secs)
+        m, emb = self.assess(audio, sr)
+        before = agent.speaker.id if not agent.speaker_is_unknown else None
+
+        def done() -> VoiceMatch:
+            after = agent.speaker.id if not agent.speaker_is_unknown else None
+            m.changed_speaker = before != after
             self.last = m
             return m
-        m = self.match(emb, secs)
-        before = agent.speaker.id if not agent.speaker_is_unknown else None
+
+        if emb is None:  # curta demais para reconhecer
+            self.unverified_turn(m)
+            return done()
         # sentidos: a voz bate com quem a câmera mostra sozinho? (imitação / voz disfarçada)
         alone = len(camera_known) == 1 and camera_unknown == 0
+        who = camera_known[0] if alone else None
+        score_seen = dict(m.candidates).get(who.id) if who is not None else None
+        samples_seen = self.trusted_samples(who.id) if who is not None else 0
+        if who is not None and score_seen is None and samples_seen:
+            score_seen = 0.0
         senses = getattr(agent, "senses", None)
         if senses is not None:
-            who = camera_known[0] if alone else None
-            score_seen = dict(m.candidates).get(who.id) if who is not None else None
-            samples_seen = agent.store.count_voices(who.id) if who is not None else 0  # type: ignore[arg-type]
-            if who is not None and score_seen is None and samples_seen:
-                score_seen = 0.0
             inc = senses.on_voice_turn(m, camera_known, camera_unknown, score_for_seen=score_seen, samples_for_seen=samples_seen, threshold=self.threshold)
             if inc is not None and inc.kind == "imitacao":
                 m.suspicion = "imitacao"
                 agent.set_voice_speaker(who, score_seen, via="câmera (voz disfarçada)")
-                after = agent.speaker.id if not agent.speaker_is_unknown else None
-                m.changed_speaker = before != after
-                self.last = m
-                return m
+                return done()
         if m.decision == "conhecido" and m.entity_id is not None:
             ent = agent.store.get_entity(m.entity_id)
             if ent is not None:
@@ -345,23 +452,27 @@ class VoiceIdentifier:
                 if m.score >= self.threshold + 0.1 and agent.store.count_voices(ent.id) < self.s.voice_id_max_samples:  # type: ignore[arg-type]
                     self.enroll(ent, embedding=emb, source="reforco")
                     m.enrolled_for = ent.name
-        else:
-            alone = len(camera_known) == 1 and camera_unknown == 0
-            conflict = m.decision == "incerto" and m.entity_id is not None and alone and m.entity_id != camera_known[0].id and m.score >= self.threshold - 0.05
-            if self.s.voice_id_auto_enroll and alone and not conflict:
-                # a câmera diz quem é: a voz deste turno passa a ser dessa pessoa (associação sem apresentação).
-                # Com >= 3 amostras a voz da pessoa já é conhecida; uma voz que não bate vira suspeita de imitação (acima), não amostra.
-                who = camera_known[0]
-                self.enroll(who, embedding=emb, source="camera")
+            return done()
+        conflict = m.decision == "incerto" and m.entity_id is not None and alone and m.entity_id != camera_known[0].id and m.score >= self.threshold - 0.05
+        # a pessoa da câmera tem voz conhecida e esta claramente não é a dela (nem imitação: a boca está parada): fala outra pessoa, fora do quadro
+        not_theirs = who is not None and samples_seen >= 3 and score_seen is not None and score_seen < self.threshold - 0.1
+        if not_theirs:
+            m.outcome = "fora_da_camera"
+            agent.set_voice_speaker(None, m.score, unknown=True, via=self.OFF_CAMERA)
+        elif self.s.voice_id_auto_enroll and alone and not conflict:
+            # a câmera diz quem é: a voz deste turno passa a ser dessa pessoa (associação sem apresentação).
+            # Só enquanto a voz dela ainda é pouco conhecida ou quando esta bate com a que ela apresentou (ver `enroll`).
+            if self.enroll(who, embedding=emb, source="camera") is not None:
                 m.enrolled_for = who.name
-                agent.set_voice_speaker(who, None, via="câmera")
-            elif m.decision == "desconhecido" or (m.decision == "sem_amostras" and not camera_known):
-                agent.set_voice_speaker(None, m.score, unknown=m.decision == "desconhecido")
-            elif m.decision == "incerto" and m.entity_id is not None and not camera_known:
+            agent.set_voice_speaker(who, None, via="câmera")
+        elif m.decision == "desconhecido" or (m.decision == "sem_amostras" and not camera_known):
+            agent.set_voice_speaker(None, m.score, unknown=m.decision == "desconhecido")
+        elif m.decision == "incerto" and m.entity_id is not None and not camera_known:
+            if self._recent(m.entity_id) is not None:  # no meio da conversa com essa pessoa: uma fala duvidosa não troca quem fala
+                m.outcome = "continua"
+            else:  # parece a voz de alguém, sem certeza e sem câmera para confirmar: é um palpite, não um fato
                 ent = agent.store.get_entity(m.entity_id)
                 if ent is not None:
-                    agent.set_voice_speaker(ent, m.score, via="voz (incerto)")
-        after = agent.speaker.id if not agent.speaker_is_unknown else None
-        m.changed_speaker = before != after
-        self.last = m
-        return m
+                    m.outcome = "palpite"
+                    agent.set_voice_speaker(None, m.score, unknown=True, via=self.GUESS, guess=ent)
+        return done()

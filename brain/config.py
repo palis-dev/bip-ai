@@ -10,7 +10,9 @@ import os
 from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-LocalBackend = Literal["ollama", "llama_server", "openai_compat"]
+# "vllm": o cérebro "local" mora num servidor vLLM do dono (ex.: a máquina pequena sempre ligada do Modal, deploy/modal_qwen_small.py)
+# em vez de no próprio computador — aí nenhum modelo roda no Mac
+LocalBackend = Literal["ollama", "llama_server", "openai_compat", "vllm"]
 
 
 class Settings(BaseSettings):
@@ -38,8 +40,27 @@ class Settings(BaseSettings):
     local_keep_loaded: bool = True  # prende o cérebro e o embedder na memória (keep_alive=-1): a 1ª fala não paga o carregamento
     local_temperature: float = 0.7
     local_timeout_s: float = 180.0
+    local_concurrency: int = Field(default=1, ge=1, le=16)  # pedidos ao cérebro local ao mesmo tempo: 1 no Ollama do Mac; 4 num vLLM (a visão não segura a conversa)
+
+    # --- Cérebro remoto: o Qwen grande no vLLM do Modal (deploy/modal_qwen.py) ---
+    # Substitui o local na conversa enquanto a GPU está acordada; dormindo, a fala vai para o local e o remoto acorda
+    # em segundo plano (brain/llm/remote.py). Visão, sono, evolução e embeddings continuam no Mac.
+    remote_enabled: bool = False
+    remote_base_url: str | None = None  # https://<workspace>--bip-qwen-server.us-east.modal.direct/v1
+    remote_api_key: str = ""  # token de proxy do Modal, "wk-….ws-…" (modal workspace proxy-tokens create)
+    remote_model: str = "qwen3.8-27b"  # o SERVED_NAME do deploy
+    remote_max_tokens: int = 400
+    remote_think_max_tokens: int = 2000  # no vLLM o raciocínio conta no limite; a ~100 tok/s isso ainda é rápido
+    remote_timeout_s: float = 45.0  # passou disso, a fala vai para o local
+    remote_wake_on_start: bool = True  # acorda a GPU quando o Bip liga (a 1ª conversa já pega o cérebro grande)
+    remote_wake_timeout_s: float = 900.0  # desiste de acordar depois disso (a 1ª vez baixa ~31 GB)
+    remote_tools: bool = True  # com o remoto acordado, pedidos de ferramenta ficam nele em vez de ir para a nuvem da OpenAI
 
     # --- Embeddings ---
+    # onde os embeddings são calculados: "local" (o servidor do cérebro local: Ollama/llama-server) ou "openai" (a API da OpenAI,
+    # com a OPENAI_API_KEY — o texto das memórias vai para lá; use ROBO_EMBED_MODEL=text-embedding-3-small). Trocar de embedder
+    # exige reindexar a memória: python -m brain.memory.reindex
+    embed_backend: Literal["local", "openai"] = "local"
     embed_model: str = "embeddinggemma"
     embed_dimensions: int | None = 256
     # EmbeddingGemma pede prefixos diferentes para consulta e documento.
@@ -65,6 +86,17 @@ class Settings(BaseSettings):
     router_think_threshold: float = 0.50
     frugal: bool = False  # True = exige probabilidade maior para ir à nuvem
     router_log_enabled: bool = True
+
+    # --- Roteador de modelos (brain/router/models.py): qualquer decisão escolhe o nível e sobe para um maior quando precisa ---
+    # níveis: local (o de sempre) < local_grande (este segundo modelo do Ollama) < remoto (o Qwen do Modal) < nuvem (a OpenAI)
+    local_big_model: str | None = None  # ex.: qwen3.5:9b — entra na mesma faixa do pequeno e sai da memória depois de cada uso (só Ollama)
+    # política por decisão, "decisão=primeiro|reserva>sobe" separadas por vírgula (ex.: "camera.achou=local>nuvem, camera.ver=nuvem|local_grande");
+    # vazio = a tabela POLICY do módulo. Muda a preferência, nunca as regras do que pode sair do notebook
+    model_routes: str = ""
+    # para onde uma imagem de câmera DA CASA pode ir fora do notebook: "" (nenhuma sai — o padrão), "remoto", "nuvem" ou "remoto,nuvem".
+    # Com isso ligado saem só o prompt fixo, a pergunta sem nomes e o JPEG reduzido; os olhos do próprio Bip nunca saem
+    vision_egress: str = ""
+    vision_egress_cameras: str = ""  # QUAIS câmeras podem (nomes ou cômodos separados por vírgula; "*" = todas). Vazio = nenhuma, mesmo com a chave acima
 
     # --- Memória ---
     db_path: Path = Path("data/memoria.db")
@@ -167,7 +199,9 @@ class Settings(BaseSettings):
     voice_id_model: Path = Path("data/models/wespeaker_en_voxceleb_CAM++.onnx")  # sherpa-onnx (WeSpeaker CAM++, 512-d)
     voice_id_threshold: float | None = None  # None = limiar padrão do motor (sherpa 0.55; espectral 0.90)
     voice_id_min_speech_s: float = 1.0  # fala mínima no turno para tentar identificar
+    voice_id_short_speech_s: float = 0.4  # abaixo de voice_id_min_speech_s a fala só serve para confirmar quem já vinha falando
     voice_id_ttl_s: float = 120.0  # por quanto tempo a identificação pela voz define quem está falando
+    voice_id_carry_s: float = 45.0  # uma fala curta ou incerta só continua valendo para quem a voz reconheceu há menos que isso
     voice_id_auto_enroll: bool = True  # associa a voz a quem a câmera mostra sozinho (sem apresentação)
     voice_id_max_samples: int = 12  # amostras por pessoa (as mais antigas da câmera saem primeiro)
 
@@ -188,6 +222,55 @@ class Settings(BaseSettings):
     touch_port: str = "auto"  # auto (procura na USB) | /dev/cu.usbmodem5CE52275071 | off
     touch_baud: int = 115200
     touch_alarm_hold_s: float = 10.0  # o rosto fica vermelho por mais esse tempo depois que soltam
+    gas_enabled: bool = True  # sensor de gás (MQ num ESP8266, firmware/bip_gas): avisa pelo Wi‑Fi de casa
+    gas_port: int = 8267  # porta UDP em que o Bip ouve os sensores (a mesma do firmware)
+    gas_alarm_hold_s: float = 10.0  # o rosto fica vermelho por mais esse tempo depois que o ar volta ao normal
+    gas_repeat_s: float = 30.0  # enquanto houver gás, ele repete o alarme a cada tanto (0 = fala uma vez só)
+    # malha LoRa (Heltec V3 com Meshtastic; brain/mesh/). O que o Bip faz com ela (donos, avisos, falar) é escolhido no
+    # painel › Malha, não aqui.
+    mesh_enabled: bool = True
+    mesh_port: str = "auto"  # auto (a única ponte CP210x da USB) | /dev/cu.usbserial-0001 | off
+    mesh_host: str = ""  # a placa no Wi‑Fi de casa (IP ou nome), em vez da USB
+    mesh_wifi: bool = True  # sem a placa na USB, a mesma placa pelo Wi‑Fi (achada por mDNS; só a que já esteve no cabo)
+    mesh_ear_enabled: bool = True  # o microfone da placa: segurar o botão 2 s manda a voz pelo Wi‑Fi para o Bip
+    mesh_ear_port: int = 8768  # porta UDP em que o Bip ouve a voz da placa
+    # câmeras IP da casa (Intelbras Mibo/Dahua; brain/home/ipcam.py). O cadastro é feito no painel › Câmeras; isto é só a semente
+    # dele (entra uma vez, na partida): "nome=usuario:chave@endereço", separadas por vírgula.
+    # endereço = IP ou o número de série da etiqueta (o Bip acha a câmera na rede); chave = a CHAVE DE ACESSO da etiqueta
+    ipcams: str = ""
+    ipcam_timeout_s: float = 8.0  # prazo para a câmera entregar uma imagem
+    # vigias das câmeras (brain/home/camwatch.py): o movimento que a câmera percebe acorda o Bip
+    camwatch_enabled: bool = True  # ouvir os eventos de movimento das câmeras
+    camwatch_memory: bool = True  # sem vigia pedindo nada, um movimento ainda atualiza a memória (cena e objetos), sem avisar ninguém
+    camwatch_update_every_s: float = 300.0  # no máximo uma olhada "de memória" por câmera a cada tanto
+    camwatch_ptz_quiet_s: float = 8.0  # depois de o Bip girar a câmera, o movimento que ela acusa é o próprio giro
+    boards_enabled: bool = True  # gerenciador de placas (ESP32/ESP8266 com o firmware bip-node): tela Placas, UDP e USB
+    boards_port: int = 8268  # porta UDP do batimento assinado das placas (o bip-gas antigo continua na gas_port)
+    boards_esptool: str = "auto"  # auto (procura o esptool) | caminho | off (sem gravar placas)
+    boards_fake: bool = False  # põe uma placa de mentira na USB, para ver a tela sem hardware
+    radar_enabled: bool = True  # radar de pessoas: o balanço do sinal de Wi‑Fi de cada placa diz em que cômodo há movimento
+    radar_router_place: str = ""  # o cômodo do roteador (ex.: "sala"); vazio = aparece como "perto do roteador"
+    # --- Casa 3D (o Bip monta a planta 3D da casa a partir de um vídeo narrado; painel › Casa 3D, brain/map3d) ---
+    map3d_enabled: bool = True
+    map3d_provider: str = "auto"  # auto (Claude Fable se houver ANTHROPIC_API_KEY, senão GPT Astra) | anthropic | openai
+    map3d_model: str | None = None  # None = claude-fable-5-2 (Anthropic) ou gpt-6.2-astra (OpenAI)
+    map3d_effort: str = "high"  # raciocínio do modelo de visão: low | medium | high | xhigh | max
+    map3d_base_url: str | None = None  # servidor compatível com a OpenAI para a visão (None = o da nuvem)
+    anthropic_api_key: str | None = Field(default=None, validation_alias=AliasChoices("ANTHROPIC_API_KEY", "ROBO_ANTHROPIC_API_KEY"))
+    map3d_stt: str = "auto"  # narração do vídeo: auto (OpenAI se der, senão faster-whisper local) | openai | local | off
+    map3d_stt_model: str = "whisper-1"  # precisa devolver os tempos de cada fala
+    map3d_stt_local_model: str | None = None  # None = o mesmo stt_model da voz local
+    map3d_max_frames: int = Field(default=240, ge=20, le=1200)  # quadros guardados do vídeo (o mais nítido de cada trecho)
+    map3d_frames_per_room: int = Field(default=18, ge=4, le=60)  # quadros que o modelo vê de cada cômodo
+    map3d_frame_side: int = Field(default=1280, ge=480, le=2560)  # lado maior dos quadros guardados
+    map3d_room_side: int = Field(default=1024, ge=384, le=2048)  # lado maior dos quadros enviados ao modelo
+    map3d_parallel: int = Field(default=3, ge=1, le=8)  # cômodos descritos ao mesmo tempo
+    map3d_timeout_s: float = 900.0  # prazo de cada pergunta ao modelo de visão
+    map3d_max_upload_gb: float = 8.0  # maior vídeo aceito
+    map3d_keep_video: bool = True  # False = apaga o vídeo depois de analisar (os quadros ficam)
+    map3d_dir: Path | None = None  # onde ficam as casas (padrão: <pasta da memória>/casa3d)
+    map3d_price_in: float | None = None  # US$ por 1 M tokens, para a estimativa de custo (padrão: tabela do modelo, se conhecida)
+    map3d_price_out: float | None = None
     body_view: bool = True  # a janela mostra o corpo inteiro (tecla b alterna para só o rosto)
     body_stage_directions: bool = True  # o modelo pode indicar um gesto entre asteriscos no começo da fala (*acena*)
 
@@ -240,15 +323,24 @@ class Settings(BaseSettings):
     web_port: int = 8765
     web_open_browser: bool = False  # abre o painel no navegador ao iniciar o simulador
 
+    # --- Bip na TV (Google Cast: "Bip, aparece na TV" abre o rosto e a voz dele na televisão; só no modo casa) ---
+    tv_enabled: bool = True
+    tv_host: str = "auto"  # auto (procura na rede) | 192.168.15.26 | off
+    tv_name: str = ""  # nome (ou parte) da TV quando há mais de uma com Google Cast
+
     @field_validator("db_path", "router_model_path", "face_det_model", "face_rec_model", "piper_model", "voice_id_model", mode="after")
     @classmethod
     def _expand_user(cls, v: Path) -> Path:
         return Path(os.path.expanduser(str(v)))
 
-    @field_validator("selfcode_repo_root", mode="after")
+    @field_validator("selfcode_repo_root", "map3d_dir", mode="after")
     @classmethod
     def _expand_optional(cls, v: Path | None) -> Path | None:
         return Path(os.path.expanduser(str(v))) if v is not None else None
+
+    @property
+    def remote_available(self) -> bool:
+        return bool(self.remote_enabled and self.remote_base_url)
 
     @property
     def cloud_available(self) -> bool:

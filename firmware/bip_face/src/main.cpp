@@ -12,6 +12,7 @@
 //                    {"cmd":"look","yaw":-15,"pitch":5}               olhar para alguém (graus, como a cabeça do corpo)
 //                    {"cmd":"react","expr":"riso","ms":1500}          reação rápida por cima da expressão
 //                    {"cmd":"sleep","on":true}                        dormir / acordar
+//                    {"cmd":"fx","name":"gas","on":true}              efeito por cima da expressão: nuvens de gás (alarme do sensor)
 //                    {"cmd":"ping","seen":true}                       batimento (1×/s); seen = tem alguém na frente da câmera
 //                    {"cmd":"hello"}                                  pede o hello de novo
 //   rosto → cérebro  {"ev":"hello","fw":"bip-face/1.0",...}  {"ev":"pong",...}  {"ev":"toque","kind":"clique|duplo|segurar"}
@@ -166,6 +167,8 @@ static bool hostLooking = false, hostSeen = false;
 static uint32_t hostLookAt = 0;
 static uint32_t talkStartAt = 0;
 static float modeK[N_MODE] = {1, 0, 0, 0};  // mistura suave entre os modos
+static bool fxGas = false;  // nuvens de gás subindo pela tela (o alarme do sensor de gás)
+static float gasK = 0;      // 0..1: as nuvens entram e saem aos poucos
 
 // ---------------------------------------------------------------- boca falada
 // A boca forma as sílabas do que o Bip está falando: o cérebro manda o texto ({"cmd":"say"}) e cada letra vira um
@@ -301,8 +304,8 @@ static void sendHello() {
 }
 
 static void sendState(const char *ev) {
-  Serial.printf("{\"ev\":\"%s\",\"expr\":\"%s\",\"base\":\"%s\",\"mode\":\"%s\",\"sleep\":%d,\"linked\":%s,\"up_s\":%lu}\n", ev,
-                EXPR_NOME[expr], EXPR_NOME[hostExpr], MODE_NOME[mode], sleepLevel, linked() ? "true" : "false",
+  Serial.printf("{\"ev\":\"%s\",\"expr\":\"%s\",\"base\":\"%s\",\"mode\":\"%s\",\"sleep\":%d,\"linked\":%s,\"fx\":\"%s\",\"up_s\":%lu}\n", ev,
+                EXPR_NOME[expr], EXPR_NOME[hostExpr], MODE_NOME[mode], sleepLevel, linked() ? "true" : "false", fxGas ? "gas" : "",
                 (unsigned long)(millis() / 1000));
 }
 
@@ -435,6 +438,11 @@ static void handleJson(const char *line) {
     if (e == N_EXPR) return;
     interact();
     react(e, clampf(doc["ms"] | 1500, 200, 8000));
+  } else if (!strcmp(cmd, "fx")) {
+    if (!strcmp(doc["name"] | "", "gas")) {
+      fxGas = doc["on"] | false;
+      if (fxGas) interact(true);  // alarme: acorda
+    }
   } else if (!strcmp(cmd, "sleep")) {
     if (doc["on"] | false) {
       sleepLevel = 2;
@@ -734,6 +742,32 @@ static void drawOverlays(float lx, float ly, float rx, float ry) {
 }
 
 // O anel na borda da tela diz o que o Bip está fazendo (as cores do app): verde-água ouvindo, violeta pensando; falando, nenhum.
+// Nuvens de gás: tufos amarelo-esverdeados que nascem embaixo, sobem balançando e somem em cima. Ficam atrás dos
+// olhos e da boca (o rosto continua legível); duas camadas de tom dão profundidade. Sem alfa de verdade: cada tufo é
+// a cor misturada com o fundo, então tufos vizinhos se fundem numa nuvem só.
+static void drawGas(float dt) {
+  if (!linked()) fxGas = false;  // o cérebro sumiu: o alarme não fica preso na tela
+  gasK += ((fxGas ? 1.0f : 0.0f) - gasK) * (1 - expf(-dt * (fxGas ? 3.0f : 2.0f)));
+  if (gasK < 0.02f) return;
+  static const int N = 9;
+  for (int layer = 0; layer < 2; layer++) {
+    for (int i = layer; i < N; i += 2) {
+      float period = 5.2f + (i % 4) * 0.9f;                       // segundos para atravessar a tela
+      float ph = fmodf(tSec / period + i * 0.37f, 1.0f);          // 0 embaixo, 1 em cima
+      float x = 26 + fmodf(i * 67.0f, 190.0f) + sinf(tSec * 0.8f + i * 1.7f) * 12 + ph * (i % 2 ? 14 : -14);
+      float y = 262 - ph * 300;
+      float r = 15 + ph * 17 + (i % 3) * 3;
+      float a = sinf(ph * PI) * gasK * (layer ? 0.50f : 0.30f);
+      if (a < 0.03f) continue;
+      uint16_t c = layer ? mix(196, 214, 96, a) : mix(140, 168, 70, a);
+      canvas.fillSmoothCircle(x, y, r, c);
+      canvas.fillSmoothCircle(x - r * 0.72f, y + r * 0.24f, r * 0.70f, c);
+      canvas.fillSmoothCircle(x + r * 0.74f, y + r * 0.18f, r * 0.76f, c);
+      canvas.fillSmoothCircle(x + r * 0.12f, y - r * 0.46f, r * 0.72f, c);
+    }
+  }
+}
+
 static void drawRing(float dt) {
   static const uint8_t COL[N_MODE][3] = {{BG_R, BG_G, BG_B}, {111, 227, 193}, {169, 155, 255}, {245, 196, 81}};
   float a = 0;
@@ -803,6 +837,7 @@ static void render(float dt) {
   if (talk > 0.05f) bob -= talk * 1.5f;
 
   canvas.fillScreen(BG);
+  drawGas(dt);
   drawRing(dt);
   uint16_t col = lgfx::color565(face.cr, face.cg, face.cb);
   float ex = gazeX * 14, ey = gazeY * 10;

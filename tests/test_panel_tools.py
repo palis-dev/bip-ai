@@ -125,3 +125,25 @@ def test_painel_desligavel_e_ferramentas_na_sessao(home):  # noqa: F811
     off = agent.s.model_copy(update={"panel_voice": False})
     assert "painel" not in {t["name"] for t in session_tools(off)}
     assert {t["name"] for t in session_config(agent.s, "instr")["tools"]} >= {"mostrar"}
+
+
+# ------------------------------------------------------------------ placas: o que a voz não alcança
+def test_bloqueios_das_placas():
+    bid = "5ce522750714"
+    for method, path in (("PUT", "/api/boards/wifi"), ("GET", "/api/boards/wifi"), ("DELETE", "/api/boards/wifi"), ("POST", "/api/boards/usb/probe"),
+                         ("POST", "/api/boards/usb/setup"), ("GET", "/api/boards/job"), ("POST", "/api/boards/job/cancel"), ("POST", f"/api/boards/{bid}/forget")):
+        assert check_request(method, path), (method, path)
+    assert check_request("GET", "/api/boards") is None and check_request("PUT", f"/api/boards/{bid}") is None
+    # o caminho escrito de outro jeito chega à mesma rota no servidor: o bloqueio vale igual (para as rotas antigas também)
+    for path in ("/api/boards/%77ifi", "/api/boards/./wifi", "/api/x/%2e%2e/boards/wifi", f"/api/boards/{bid}/%66orget", "/api/selfcode/./restart",
+                 "/api/selfcode/%72estart", "/api/%65vents"):
+        assert check_request("POST", path), path
+    assert check_request("GET", "/api/brain/search?q=caf%C3%A9") is None  # % na consulta (e em nome de arquivo) continua valendo
+    assert check_request("GET", "/api/tools/files/desenhos/gato%20azul.png") is None
+
+
+def test_dicas_e_sinonimos_das_placas():
+    for word in ("placa", "placas", "sensor", "sensores", "esp", "microcontrolador"):
+        assert pt.SYNONYMS[word] == ("boards",), word
+    hint = dict(pt.HINTS)["/api/boards"]
+    assert "PUT /{id} corpo {name?, place?}" in hint and "DELETE" not in hint  # não existe DELETE de placa; esquecer é só no painel

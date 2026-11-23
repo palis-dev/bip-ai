@@ -50,6 +50,7 @@ SR = 24000  # taxa da Realtime API
 BLOCK_MS = 100
 # a leitura dos eventos do servidor NUNCA espera o cérebro: memória, prosódia e ferramentas rodam fora dela, com prazo
 AGENT_TIMEOUT_S = 12.0  # contabilidade (gravar a fala, perfil, instruções) — passou disso, segue sem
+BOARD_REPLY_WINDOW_S = 120.0  # a resposta à fala da placa: a primeira que sair nesse tempo (pode passar por ferramentas antes)
 TOOL_TIMEOUT_S = {"painel": 30.0, "mostrar": 30.0, "painel_buscar": 10.0, "desfazer": 30.0, "olhar": 40.0, "mudar_meu_codigo": 15.0, "buscar_internet": 20.0}
 DEFAULT_TOOL_TIMEOUT_S = 20.0
 INSTRUCTIONS_TIMEOUT_S = 6.0  # instruções ao (re)conectar: passou disso, usa as últimas (a voz não espera o cérebro)
@@ -597,6 +598,9 @@ class RealtimeVoice:
         self.on_quit = on_quit
         self.proactive = proactive
         self.running = True
+        # a fala que veio do botão da placa da malha: a resposta volta para a tela dela (`Simulator` liga isto)
+        self.on_board_reply: Callable[[str, str], None] | None = None
+        self._board_origin: tuple[str, float] | None = None
         self.muted = False
         self.connected = False
         self.stats = RealtimeStats()
@@ -1234,6 +1238,7 @@ class RealtimeVoice:
                     except Exception:  # noqa: BLE001
                         pass
                 await self._defer("gravar a resposta", self._on_robot_text, text, self.state.emotion, self.agent.speaker)
+                self._board_reply(text)
         elif t == "response.function_call_arguments.done":
             await self._spawn(self._handle_tool(conn, event.call_id, event.name, event.arguments))
         elif t == "response.done":
@@ -1288,7 +1293,7 @@ class RealtimeVoice:
         if self.s.evolution_enabled:
             self.agent.evolver.model.mark_hits(self.agent.environment.snapshot())
             self.agent.environment.note_speech()
-        vec = self.agent.embedder.embed([text], kind="query")[0]
+        vec = self.agent.embed_query(text)  # None se o embedder não responder: a fala é gravada assim mesmo
         self.agent.store.add_episode(self.agent.session_id, "user", text, embedding=vec, speaker_id=speaker.id)
         if self.s.affect_enabled:
             self.agent.affect.update_text(text, speaker=speaker.name)
@@ -1406,6 +1411,8 @@ class RealtimeVoice:
                     await self._handle_event(conn, payload)
                 elif kind == "presence":
                     await self._handle_presence(conn, payload)
+                elif kind == "heard":  # (texto, origem): a placa da malha ouviu e já transcreveu — entra como fala escrita
+                    await self._handle_heard(conn, *payload)
                 elif kind == "scene":  # a visão contínua viu algo novo: a voz passa a saber o que está na frente
                     self.state.status = self.state.status[:1] + [f"vejo: {str(payload)[:60]}"]
                     await self.refresh_instructions(conn)
@@ -1418,6 +1425,27 @@ class RealtimeVoice:
         self.state.mode = "thinking"
         self._response_started = time.time()
         await conn.response.create()
+
+    async def _handle_heard(self, conn, text: str, origin: str) -> None:
+        """Uma fala que a placa da malha ouviu (segurou o botão): o modelo sabe que a resposta vai para a telinha dela, e a
+        primeira resposta falada depois disto vai para lá também (`_board_reply`). Nunca é um comando "/"."""
+        text = str(text or "").lstrip("/").strip()
+        if not text:
+            return
+        from brain.mesh.bridge import BOARD_NOTE
+
+        self._board_origin = (origin, time.time())
+        await conn.conversation.item.create(item={"type": "message", "role": "system", "content": [{"type": "input_text", "text": f"({BOARD_NOTE})"}]})
+        await self._handle_line(conn, text)
+
+    def _board_reply(self, text: str) -> None:
+        pending, self._board_origin = self._board_origin, None
+        if pending is None or self.on_board_reply is None or time.time() - pending[1] > BOARD_REPLY_WINDOW_S:
+            return
+        try:
+            self.on_board_reply(text, pending[0])
+        except Exception as exc:  # noqa: BLE001 - a placa com problema não atrapalha a voz
+            self._msg(f"[dim]📡 malha: {exc}[/]")
 
     async def _handle_line(self, conn, line: str) -> None:
         if not line:

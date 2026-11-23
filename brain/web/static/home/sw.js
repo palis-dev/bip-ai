@@ -1,6 +1,6 @@
 /* Service worker do app do Bip: a casca do app abre na hora (cache), os dados sempre vêm do notebook. */
-const SHELL = "bip-casca-v2";
-const ASSETS = ["/", "/static/home/app.css", "/static/home/app.js", "/static/home/visuals.js", "/static/home/visuals.css", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png", "/apple-touch-icon.png"];
+const SHELL = "bip-casca-v3";
+const ASSETS = ["/", "/static/home/app.css", "/static/home/face.js", "/static/home/app.js", "/static/home/visuals.js", "/static/home/visuals.css", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png", "/apple-touch-icon.png"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(SHELL).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
@@ -19,6 +19,6 @@ self.addEventListener("fetch", (e) => {
     fetch(e.request).then((r) => {
       if (r.ok && ASSETS.includes(url.pathname)) { const copy = r.clone(); caches.open(SHELL).then((c) => c.put(e.request, copy)); }
       return r;
-    }).catch(() => caches.match(e.request).then((m) => m || caches.match("/")))
+    }).catch(() => caches.match(e.request, { ignoreSearch: true }).then((m) => m || caches.match("/")))  // o ?v= do endereço não importa sem rede
   );
 });

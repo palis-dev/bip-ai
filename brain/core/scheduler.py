@@ -131,7 +131,8 @@ class Task:
     def to_dict(self) -> dict:
         return {"id": self.id, "kind": self.kind, "label": self.label or self.kind, "priority": self.priority.name.lower(), "state": self.state,
                 "est_s": self.est_s, "waited_s": round(self.waited_s, 2), "ran_s": round(self.ran_s, 2), "attempts": self.attempts,
-                "error": self.error, "created": self.created, "finished": self.finished or None, "gate": self.gate, "coalesce_key": self.coalesce_key}
+                "error": self.error, "created": self.created, "finished": self.finished or None, "gate": self.gate, "coalesce_key": self.coalesce_key,
+                "cancelling": self.cancel_event.is_set() and not self.finished}  # `finished` é 0.0 até a tarefa fechar
 
 
 @dataclass
