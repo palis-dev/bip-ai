@@ -39,6 +39,9 @@ MAX_PARTS = 3  # uma resposta pelo rádio sai em no máximo 3 mensagens
 PART_BYTES = 190
 NOTE_GAP_S = 600.0  # a memória ganha no máximo uma nota da malha a cada 10 min (o resto se junta nela)
 HEARTBEAT_S = 30.0
+VOICE_IP_S = 120.0  # pelo cabo, de quanto em quanto o Bip pergunta à placa o IP do Wi‑Fi dela (se ainda não sabe)
+VOICE_IP_SOON_S = 15.0  # logo depois de ligar, mais vezes: a placa responde à primeira prova antes de entrar no Wi‑Fi
+VOICE_IP_SOON = 8  # quantas perguntas nesse ritmo
 EAR_TARGET_S = 300.0  # a cada tanto o Bip repete à placa para onde vai a voz (o IP do notebook pode mudar)
 OWNER_WINDOW_S = 600.0
 OWNER_MAX = 12  # perguntas ao cérebro por dono em 10 min
@@ -149,6 +152,9 @@ class MeshBridge:
         self.link = link
         self.ear = ear  # o ouvido da placa (brain/mesh/ear.py): a voz pelo Wi‑Fi quando seguram o botão 2 s
         self._ear_sent = 0.0
+        self.voice: Any = None  # a voz do Bip no alto-falante da placa (brain/mesh/voice.py)
+        self._voice_ip_asked = -1e9
+        self._voice_ip_asks = 0
         self._cloud_stt: Any = None
         self.prefs_store = prefs
         self.clock = clock
@@ -196,6 +202,12 @@ class MeshBridge:
             note = getattr(self.ear, "delivered", None)
             if callable(note) and token is not None:
                 note(token)
+        if (self.voice is not None and link.connected and not getattr(link, "wifi_ip", "")
+                and self.clock() - self._voice_ip_asked >= (VOICE_IP_SOON_S if self._voice_ip_asks < VOICE_IP_SOON else VOICE_IP_S)
+                and callable(getattr(link, "ask_wifi_ip", None))):
+            self._voice_ip_asked = self.clock()  # a voz vai pelo Wi‑Fi: pelo cabo, a placa precisa contar o IP dela
+            self._voice_ip_asks += 1
+            link.ask_wifi_ip()
         if self.ear is not None and not link.connected and hasattr(self.ear, "undelivered"):
             self.ear.undelivered()  # sem ligação a placa fica com o token que tem: o ouvido não o troca até ela voltar
         mirror = self.prefs.mirror_face
@@ -227,6 +239,8 @@ class MeshBridge:
             self._oled_state.clear()  # manda tudo de novo
             self._last_beat = 0.0
             self._ear_sent = 0.0  # e para onde vai a voz
+            self._voice_ip_asks = 0  # e o IP do Wi‑Fi dela, para a voz do Bip
+            self._voice_ip_asked = self.clock()  # (a primeira pergunta espera a placa entrar no Wi‑Fi)
             if ev.get("novos"):
                 self._note(f"a placa da malha LoRa ouviu {ev['novos']} nó(s) novo(s) enquanto estava longe de mim")
             self._publish({"kind": "conectado"})
@@ -485,13 +499,56 @@ class MeshBridge:
         if what == "casa":
             text = self.status_text()
             self.link.oled("diz", text)
+            self.board_say(text)
             self._out(f"[dim]📡 o botão da placa perguntou como está a casa: {escape(text)}[/]")
         elif what == "chamar":
             self.link.oled("diz", "Estou aqui! Pode falar comigo.")
+            self.board_say("Estou aqui! Pode falar comigo.")
             self.link.oled("rosto", "feliz")
             from brain.sim.touch_alarm import speak_alert
 
             speak_alert(self.sim, "Oi! Me chamaram pela placa da malha? Estou aqui.", "feliz")
+
+    # ------------------------------------------------------------ a voz na placa
+    def board_say(self, text: str, *, force: bool = False) -> str:
+        """Fala `text` pelo alto-falante da placa (o que o Bip escreve na tela dela também sai em voz). Devolve "" se a
+        fala foi para a fila, ou por que não foi. `force`: o teste do painel fala mesmo com a opção desligada."""
+        voice, link = self.voice, self.link
+        if voice is None:
+            return "a voz na placa está desligada (ROBO_MESH_VOICE_ENABLED)"
+        if not force and not self.prefs.board_voice:
+            return "a voz na placa está desligada no painel"
+        if link is None or not link.connected:
+            return "a placa não está conectada"
+        if not getattr(voice, "ready", True):
+            return voice.status().get("last_error") or "falta o segredo da placa (data/malha/segredo) ou a voz do notebook"
+        token = getattr(self, "_ear_token_sent", None)
+        if self.ear is None or not token:
+            return "a placa ainda não recebeu a chave da voz (o ouvido da placa está desligado?)"
+        ip = getattr(link, "wifi_ip", "")
+        if not ip:
+            return "a placa não contou o IP do Wi‑Fi dela (ligue o Wi‑Fi da placa: ./scripts/malha-wifi)"
+        spoken = text if text.startswith("♪") else " ".join(radio_text(text).split())  # (o tom de teste vai como veio)
+        if not spoken:
+            return "nada para falar"
+        if not voice.say(spoken, ip, token, self.prefs.board_volume / 100.0):
+            return "não consegui pôr a fala na fila"
+        self.stats["board_spoken"] = self.stats.get("board_spoken", 0) + 1
+        return ""
+
+    def board_pin_test(self, only: int = 0) -> str:
+        """O teste dos fios do alto-falante (os três pinos em 3,3 V por 30 s). "" se foi pedido, ou por que não."""
+        voice, link = self.voice, self.link
+        if voice is None:
+            return "a voz na placa está desligada (ROBO_MESH_VOICE_ENABLED)"
+        if link is None or not link.connected:
+            return "a placa não está conectada"
+        token, ip = getattr(self, "_ear_token_sent", None), getattr(link, "wifi_ip", "")
+        if self.ear is None or not token:
+            return "a placa ainda não recebeu a chave da voz"
+        if not ip:
+            return "a placa não contou o IP do Wi‑Fi dela"
+        return "" if voice.pin_test(ip, token, only) else "não consegui mandar o teste (falta o segredo da placa?)"
 
     # ------------------------------------------------------------ o ouvido da placa
     def stt(self) -> tuple[Any, str]:
@@ -532,6 +589,7 @@ class MeshBridge:
             self._out(f"[yellow]📡🎤 a placa mandou {secs:.1f}s de voz, mas {escape(why)}[/]")
             if self.link is not None:
                 self.link.oled("diz", "Não consigo ouvir pela placa: " + why + ".")
+                self.board_say("Não consigo ouvir pela placa: " + why + ".")
             return
         self._out(f"[dim]📡🎤 voz pela placa: {secs:.1f}s (transcrição: {why})[/]")
         self.stats["heard"] = self.stats.get("heard", 0) + 1
@@ -580,6 +638,9 @@ class MeshBridge:
             link.oled("fala", text)
         else:
             return
+        why = self.board_say(getattr(reply, "text", "") or "")  # e a voz, no alto-falante da placa
+        if why and meta.get("origin") == "placa" and self.voice is not None and self.prefs.board_voice:
+            self._out(f"[dim]📡🔈 a resposta não saiu no alto-falante da placa: {escape(why)}[/]")
         self._last_subtitle = (getattr(reply, "text", "") or "").strip()  # o espelho não manda a mesma frase de novo
 
     def board_turn(self, origin: str = "placa") -> dict:
@@ -620,6 +681,7 @@ class MeshBridge:
         if error:
             self._out(f"[yellow]📡🎤 a transcrição falhou: {escape(error[:120])}[/]")
         self.link.oled("diz", BOARD_STT_FAILED if error else BOARD_UNHEARD)
+        self.board_say(BOARD_STT_FAILED if error else BOARD_UNHEARD)
 
     # ------------------------------------------------------------ o rosto do OLED
     def _voice_mode(self) -> str:
@@ -732,7 +794,9 @@ class MeshBridge:
         link = self.link
         st = link.status() if link is not None else {"connected": False}
         out = {"status": st, "prefs": self.prefs.to_dict(), "stats": dict(self.stats), "simulated": list(self.simulated[-5:]),
-               "ear": self.ear.status() if self.ear is not None else None}
+               "ear": self.ear.status() if self.ear is not None else None,
+               "voice": ({**self.voice.status(), "wifi_ip": getattr(link, "wifi_ip", "") if link is not None else ""}
+                         if self.voice is not None else None)}
         if link is None:
             return out
         s = summarize(link.store, hours=hours, now=self.clock(), my_pos=link.radar.my_pos)

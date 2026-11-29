@@ -62,6 +62,7 @@ WIFI_DISCOVER_FAST_S = 4.0  # logo depois de perder a placa (ela reinicia e leva
 WIFI_FAST_WINDOW_S = 90.0
 WIFI_SILENT_S = 90.0  # pelo Wi‑Fi, nada da placa nesse tempo (o QueueStatus do "oi" volta a cada 30 s): sumiu sem fechar
 TCP_CONNECT_S = 15.0  # abrir e receber a configuração pelo Wi‑Fi
+PROBE_SETTLE_S = 1.0  # folga entre a sonda (`reachable`) e a ligação de verdade
 QUEUE_WAIT_S = 5.0
 PROOF_WAIT_S = 6.0  # quanto o Bip espera a placa provar quem é (pelo Wi‑Fi)
 PROOF_WAIT_USB_S = 1.5
@@ -130,9 +131,13 @@ def reachable(ip: str, port: int = API_PORT, timeout: float = 1.5) -> bool:
 
     try:
         with socket.create_connection((ip, port), timeout=timeout):
-            return True
+            pass
     except OSError:
         return False
+    # a placa aceita um cliente por vez: se a ligação de verdade chega colada no fecho desta sonda, ela a derruba
+    # junto (reset em 0,2 s, toda vez). Com 1 s de folga a ligação seguinte fica de pé.
+    time.sleep(PROBE_SETTLE_S)
+    return True
 
 
 def heltec_ports(ports: Iterable[Any] | None = None, exclude: Iterable[str] = ()) -> list[str]:
@@ -356,6 +361,7 @@ class MeshLink:
         self._last_discover = -1e9
         self.via = "wifi" if self.host else "usb"  # por onde está ligada agora
         self.board_ip = ""  # o IP da placa quando a ligação é pelo Wi‑Fi (o ouvido só aceita voz dele)
+        self.wifi_ip = ""  # o IP do Wi‑Fi que a placa assinou na prova, pelo cabo ou pelo Wi‑Fi (a voz do Bip vai para ele)
         self.exclude = {p for p in exclude if p}
         self._opener = opener or LibBoard.open
         self._ports = ports or (lambda: heltec_ports(exclude=self.exclude))
@@ -450,6 +456,15 @@ class MeshLink:
                     self._oled.pop(more, None)
             self._oled[verb] = arg
         self._wake.set()
+
+    def ask_wifi_ip(self) -> None:
+        """Pelo cabo, pede à placa que conte de novo o IP do Wi‑Fi dela (uma prova nova, na thread da malha): ela pode
+        ter entrado no Wi‑Fi depois de ligada ao Bip. O `REPROVE_GAP_S` segura a repetição."""
+        if self.connected and self.via == "usb" and self.secret:
+            # uma prova que não chegou logo depois de a placa ligar (ela ainda subia) não segura esta por 10 min
+            self._no_proof_usb = 0.0
+            self._reprove = True
+            self._wake.set()
 
     def say_parts(self, parts: list[str]) -> None:
         """Uma resposta para a tela da placa em até 3 pedaços ("diz", "diz2", "diz3"), de uma vez só na fila: nenhum
@@ -701,6 +716,7 @@ class MeshLink:
                 continue
             self.board, self.port, self.connected = board, target, True
             self.via, self.board_ip = ("wifi", peer) if tcp else ("usb", "")
+            self.wifi_ip = peer if tcp else (proved_ip if proved_ip and proved_ip != "-" else "")
             self.connects += 1
             self.last_error = ""
             self.radar.my_num = num
@@ -745,6 +761,7 @@ class MeshLink:
         if was:
             self._lost_at = self.clock()  # nos próximos instantes a placa é procurada no Wi‑Fi mais vezes
         self.board_ip = ""
+        self.wifi_ip = ""
         self._session = None
         if "gravar" in why:
             self._no_proof_usb = 0.0  # o firmware pode ter sido regravado
@@ -797,6 +814,8 @@ class MeshLink:
                                        else f"no Wi‑Fi, a prova nova veio de outro endereço ({got})")
                     self._drop("sem prova")
                     continue
+                if self.via == "usb" and got is not None:  # pelo cabo, a prova conta o IP do Wi‑Fi de agora
+                    self.wifi_ip = got if got != "-" else ""
                 for text in held:  # os apertos do meio da prova, com a sessão nova
                     what = self._signed_request(text)
                     if what is not None:

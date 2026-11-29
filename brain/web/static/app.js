@@ -992,6 +992,7 @@
         el("p", { class: "small muted", style: { margin: ".2em 0 8px" } }, "Por padrão a malha só vai para a memória dele: ele sabe quem anda por ela, sem falar nada. O resto você liga aqui."),
         el("div", { class: "list" },
           toggle("Rosto no OLED da placa", "a tela da Heltec vira um segundo rosto do Bip: expressão, ouvindo/pensando, a frase que ele fala, o alarme", p.mirror_face, (v) => save({ mirror_face: v })),
+          toggle("Voz no alto-falante da placa", "o que o Bip escreve na tela da placa também sai em voz (precisa do alto-falante I2S e do Wi‑Fi dela)", p.board_voice !== false, (v) => save({ board_voice: v })),
           toggle("Alarme de gás pelo rádio", "manda para a família com rádio", inList("radio_alerts", "gas"), (v) => setList("radio_alerts", "gas", v)),
           toggle("Alarme do toque no metal pelo rádio", "alguém segurando a porta ou a cerca", inList("radio_alerts", "toque"), (v) => setList("radio_alerts", "toque", v)),
           toggle("Falar dos nós novos", "“ouvi um nó novo na malha…”", inList("speak", "nos_novos"), (v) => setList("speak", "nos_novos", v)),

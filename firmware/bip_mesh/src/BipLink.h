@@ -15,7 +15,8 @@
 //                            HMAC-SHA256 (16 primeiros hex) de "<ip> <porta> <token>" com o segredo gravado junto com o
 //                            firmware (BipSecret.h, gerado pelo aplicar.py a partir de data/malha/segredo): com o Wi‑Fi
 //                            ligado, o Meshtastic aceita comandos de qualquer aparelho da rede (API TCP sem senha), e sem
-//                            isso qualquer um poderia mandar a voz para si
+//                            isso qualquer um poderia mandar a voz para si. O mesmo token abre o alto-falante
+//                            (BipVoice): a voz do Bip chega por UDP na porta BIP_VOICE_PORT, assinada
 //   placa → Bip  "P>pedido"   casa (menu "Como está a casa?") · chamar (menu "Chamar o Bip")
 //
 // O motor de vibração (opcional): um motor pequeno de vibracall num módulo com transistor, entrada no GPIO BIP_VIBRA_PIN
@@ -83,6 +84,50 @@ class BipEar : public concurrency::OSThread
 };
 
 extern BipEar *bipEar;
+
+// O alto-falante I2S (um MAX98357A): BCLK, LRC e DIN nestes pinos, VIN no 5V (só existe com a placa na USB), GND no
+// GND; GAIN e SD soltos. Os dois fios do alto-falante (4 ou 8 ohms) vão no borne do módulo.
+#ifndef BIP_SPK_BCLK
+#define BIP_SPK_BCLK 39
+#endif
+#ifndef BIP_SPK_LRC
+#define BIP_SPK_LRC 40
+#endif
+#ifndef BIP_SPK_DIN
+#define BIP_SPK_DIN 2
+#endif
+#ifndef BIP_VOICE_PORT
+#define BIP_VOICE_PORT 8769 // a porta UDP em que a placa espera a voz do Bip
+#endif
+
+// A voz do Bip na placa: o caminho do ouvido ao contrário. Quando o Bip fala, ele manda a fala pelo Wi‑Fi (UDP, 16 kHz,
+// 16 bits, um canal) e a placa toca no alto-falante. Só vale o pacote assinado com a chave do token que o Bip passou
+// no "ouvido" (HMAC-SHA256 de "voz <token>" com o segredo do firmware) — ninguém da rede fala pela placa — e cada fala
+// tem um número que só cresce, então uma fala gravada da rede não toca de novo. Enquanto a placa ouve, não toca.
+// Pacote: "BIPV" + token (u32) + fala (u32) + sequência (u16) + flags (u8: 1 começo, 2 fim) + kHz (u8) + amostras int16
+// + 8 bytes de assinatura. A flag 8 é o teste dos fios: os três pinos ficam em 3,3 V por 30 s. No fim de cada fala a placa responde a quem mandou com um diagnóstico ("BIPS": pacotes
+// tocados, recusados por token, por assinatura, velhos, e o estado do I2S).
+class BipVoice
+{
+  public:
+    BipVoice();
+    void setToken(uint32_t token); // o token novo do "ouvido" (o de antes ainda vale: a troca pode cruzar com uma fala)
+    bool playing() const { return on; }
+
+  private:
+    struct Key {
+        uint32_t token = 0;
+        uint8_t key[32] = {};
+    };
+    Key keys[2];
+    volatile bool on = false;
+    void run();
+    bool begin(int rate);
+    void end(bool drain);
+    static void taskMain(void *arg);
+};
+
+extern BipVoice *bipVoice;
 
 // Toca padrões no motor de vibração sem travar a placa: cada passo liga ou desliga o pino e marca a próxima volta.
 class BipVibra : public concurrency::OSThread

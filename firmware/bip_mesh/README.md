@@ -55,6 +55,26 @@ primeira gravação em `data/malha/segredo` (fora do git; o Bip lê o mesmo arqu
 e só se o perfil do Bip permitir a nuvem. Se algo faltar, a placa avisa na tela: sem Wi‑Fi, sem o Bip, microfone sem
 resposta (fios), ninguém falou.
 
+## Alto-falante: a voz do Bip na placa (opcional)
+
+Com um amplificador I2S (MAX98357A) e um alto-falante de 4 ou 8 ohms, o que o Bip escreve na tela da placa também sai
+em voz: a resposta a quem falou pelo botão, e a fala dele em casa (com o rosto espelhado). A frase é sintetizada no
+notebook (o `say` do macOS ou o Piper, sem tocar lá) e vai pelo Wi‑Fi da placa, assinada como a voz do microfone.
+
+| Amplificador | Placa |
+| --- | --- |
+| `VIN` | `5V` (só existe com a placa na USB: na bateria o alto-falante fica mudo) |
+| `GND` | `GND` |
+| `BCLK` | GPIO **39** |
+| `LRC` | GPIO **40** |
+| `DIN` | GPIO **2** |
+| `GAIN`, `SD` | soltos |
+
+Precisa do Wi‑Fi da placa (`./scripts/malha-wifi`) e do segredo gravado pelo `./scripts/malha-firmware`. No painel ›
+Malha, "Voz no alto-falante da placa" liga e desliga; o volume é `board_volume` (0 a 100) em `data/malha/config.json`.
+Teste: `curl -X POST localhost:8765/api/malha/voz -H 'Content-Type: application/json' -d '{}'` — a resposta diz o que
+falta, se faltar. Enquanto a placa ouve (botão segurado), ela não toca.
+
 ## Motor de vibração (opcional)
 
 Com um motorzinho de vibração (o de vibracall de celular) ligado no **GPIO 7** (o pino marcado `7` na placa, ao lado

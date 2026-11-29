@@ -247,6 +247,11 @@ class Simulator:
             # o segredo que o malha-firmware gravou na placa (data/malha/segredo do projeto): assina o endereço da voz
             secret = load_secret(link.store.folder)
             self.mesh.ear = MeshEar(self.mesh.hear, port=getattr(self.s, "mesh_ear_port", 8768), secret=secret)
+            if getattr(self.s, "mesh_voice_enabled", True):  # a voz do Bip no alto-falante da placa, pelo mesmo Wi‑Fi
+                from brain.mesh.voice import BoardVoice, build_synth
+
+                synth, name = build_synth(self.s)
+                self.mesh.voice = BoardVoice(secret, synth, name=name, port=getattr(self.s, "mesh_voice_port", 8769))
         tools = getattr(self.agent, "tools", None)
         if tools is not None:
             tools.mesh = self.mesh  # a ferramenta `malha`

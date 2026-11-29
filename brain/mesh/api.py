@@ -74,7 +74,7 @@ def install_mesh(app: Any, get: Callable[[], Any]) -> None:
         if data is None:
             return _fail("pedido_invalido", "mande a configuração como JSON", "atualize a página do painel")
         try:
-            b.prefs_store.update({k: v for k, v in data.items() if k in ("owners", "require_pki", "radio_alerts", "speak", "reply_strangers", "mirror_face")})
+            b.prefs_store.update({k: v for k, v in data.items() if k in ("owners", "require_pki", "radio_alerts", "speak", "reply_strangers", "mirror_face", "board_voice", "board_volume")})
         except ValueError as exc:
             return _fail("invalido", str(exc))
         b._oled_state.clear()  # noqa: SLF001 - o rosto liga/desliga na hora
@@ -132,6 +132,31 @@ def install_mesh(app: Any, get: Callable[[], Any]) -> None:
         if got is None:
             return _fail("demorou", "o cérebro demorou demais para responder", "tente de novo", 504)
         return {"parts": got["parts"], "source": got["source"]}
+
+    @app.post("/api/malha/voz")
+    async def mesh_voice(request: Request) -> Any:
+        """Fala uma frase pelo alto-falante da placa (o teste do painel): `{"texto": "..."}`; sem texto, uma frase pronta."""
+        data = await _json(request)
+        if data is None:
+            return _fail("pedido_invalido", "mande {} ou {\"texto\": \"...\"} como JSON")
+        b = bridge()
+        if b is None:
+            return _fail(*OFF)
+        if data.get("pinos"):  # o teste dos fios: BCLK, LRC e DIN em 3,3 V por 30 s, para medir com o multímetro
+            only = {"bclk": 1, "lrc": 2, "din": 3}.get(str(data.get("pinos")).lower(), 0)  # um só: acha fio trocado
+            why = b.board_pin_test(only)
+            return _fail("sem_voz", why, status=409) if why else {"ok": True, "segundos": 30}
+        if data.get("tom"):  # um tom contínuo (Hz), por "segundos": dá para medir a saída do amplificador em tensão alternada
+            try:
+                text = f"♪{float(data['tom']):g} {float(data.get('segundos') or 10):g}"
+            except (TypeError, ValueError):
+                return _fail("sem_voz", "tom e segundos são números", status=400)
+        else:
+            text = str(data.get("texto") or "")[:300] or "Oi! Esta é a minha voz saindo pela placa."
+        why = b.board_say(text, force=True)
+        if why:
+            return _fail("sem_voz", why, status=409)
+        return {"ok": True}
 
     @app.post("/api/malha/demo")
     async def mesh_demo(request: Request) -> Any:

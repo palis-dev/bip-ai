@@ -12,6 +12,8 @@ voz alta, avisar pelo rádio e responder a quem não é dono são opções que o
 - `speak`: o que o Bip fala em casa ("nos_novos", "mensagens", "texto": também lê o texto das mensagens do canal).
 - `reply_strangers`: responde a mensagem direta de quem não é dono com uma frase fixa (sem pensar, sem contar nada da casa).
 - `mirror_face`: o OLED da placa vira um segundo rosto do Bip.
+- `board_voice`: o que o Bip escreve na tela da placa também sai em voz pelo alto-falante dela (se houver um ligado);
+  `board_volume`: o volume dessa voz, de 0 a 100.
 """
 
 from __future__ import annotations
@@ -44,6 +46,8 @@ class MeshPrefs:
     speak: list[str] = field(default_factory=list)
     reply_strangers: bool = False
     mirror_face: bool = True
+    board_voice: bool = True
+    board_volume: int = 80
 
     def owner(self, node: str) -> dict | None:
         nid = norm_node(node)
@@ -73,9 +77,13 @@ class MeshPrefs:
             owners.append(entry)
         alerts = [a for a in (d.get("radio_alerts") or []) if a in RADIO_ALERTS]
         speak = [a for a in (d.get("speak") or []) if a in SPEAK]
+        volume = d.get("board_volume", 80)
+        if isinstance(volume, bool) or not isinstance(volume, (int, float)) or not 0 <= volume <= 100:
+            raise ValueError("o volume da voz na placa vai de 0 a 100")
         return cls(owners=owners[:8], require_pki=bool(d.get("require_pki", True)), radio_alerts=list(dict.fromkeys(alerts)),
                    speak=list(dict.fromkeys(speak)), reply_strangers=bool(d.get("reply_strangers", False)),
-                   mirror_face=bool(d.get("mirror_face", True)))
+                   mirror_face=bool(d.get("mirror_face", True)), board_voice=bool(d.get("board_voice", True)),
+                   board_volume=int(volume))
 
     def to_dict(self) -> dict:
         return asdict(self)

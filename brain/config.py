@@ -234,6 +234,8 @@ class Settings(BaseSettings):
     mesh_wifi: bool = True  # sem a placa na USB, a mesma placa pelo Wi‑Fi (achada por mDNS; só a que já esteve no cabo)
     mesh_ear_enabled: bool = True  # o microfone da placa: segurar o botão 2 s manda a voz pelo Wi‑Fi para o Bip
     mesh_ear_port: int = 8768  # porta UDP em que o Bip ouve a voz da placa
+    mesh_voice_enabled: bool = True  # o alto-falante da placa: o que o Bip escreve na tela dela também sai em voz
+    mesh_voice_port: int = 8769  # porta UDP em que a placa espera a voz do Bip (BIP_VOICE_PORT no firmware)
     # câmeras IP da casa (Intelbras Mibo/Dahua; brain/home/ipcam.py). O cadastro é feito no painel › Câmeras; isto é só a semente
     # dele (entra uma vez, na partida): "nome=usuario:chave@endereço", separadas por vírgula.
     # endereço = IP ou o número de série da etiqueta (o Bip acha a câmera na rede); chave = a CHAVE DE ACESSO da etiqueta
