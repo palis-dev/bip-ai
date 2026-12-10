@@ -1,0 +1,651 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="bip-mesa: um deck de atalhos por gestos. Dois sensores de distância a laser, um ESP32-S3 e uma rede neural de 1.386 pesos que roda dentro da placa. Desenhe um gesto aqui na página e veja a mesma rede reconhecer.">
+<meta name="theme-color" content="#1f5fa8">
+<meta property="og:title" content="bip-mesa — um deck de atalhos por gestos">
+<meta property="og:description" content="Desenhe um círculo, a música pausa. Dois sensores a laser, um ESP32-S3 e uma rede neural que cabe em 6 kB.">
+<meta property="og:image" content="media/gesto.jpg">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%231f5fa8'/%3E%3Crect x='20' y='20' width='34' height='34' rx='4' fill='%23a9a7a0'/%3E%3Ccircle cx='37' cy='37' r='9' fill='none' stroke='%23ffc857' stroke-width='4'/%3E%3C/svg%3E">
+<title>bip-mesa — um deck de atalhos por gestos</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Big+Shoulders+Display:wght@700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* A página é a bancada: a base de corte azul com a grade branca, a placa cinza impressa em cima dela,
+   a folha de instruções presa com fita e a beirada de madeira da mesa no fim.
+   Verde-água é o sensor X, coral o sensor Y, amarelo o traço do dedo. */
+:root {
+  color-scheme: dark;
+  --base: #1f5fa8;        /* a base de corte */
+  --base-funda: #174a86;  /* painéis sobre a base */
+  --base-noite: #0f2f58;  /* telas e código */
+  --grade: rgba(255, 255, 255, .13);
+  --grade-forte: rgba(255, 255, 255, .26);
+  --pla: #a9a7a0;         /* a placa impressa */
+  --pla-sombra: #7d7b75;
+  --papel: #f3f6fa;
+  --tinta: #10294b;
+  --tinta-2: #3d5578;
+  --x: #5eead4;           /* sensor X */
+  --y: #ff8f7a;           /* sensor Y */
+  --traco: #ffc857;       /* o dedo */
+  --madeira: #6f4525;
+  --titulo: "Big Shoulders Display", "Arial Narrow", Impact, sans-serif;
+  --texto: "Barlow", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 24px; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+body {
+  margin: 0;
+  background-color: var(--base);
+  background-image:
+    linear-gradient(var(--grade-forte) 1.5px, transparent 1.5px),
+    linear-gradient(90deg, var(--grade-forte) 1.5px, transparent 1.5px),
+    linear-gradient(var(--grade) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grade) 1px, transparent 1px);
+  background-size: 120px 120px, 120px 120px, 24px 24px, 24px 24px;
+  color: var(--papel);
+  font-family: var(--texto);
+  font-size: 18px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+a { color: inherit; }
+img, video, canvas, svg { max-width: 100%; display: block; }
+h1, h2, h3 { font-family: var(--titulo); font-weight: 800; line-height: .95; letter-spacing: .005em; margin: 0; text-wrap: balance; }
+p { margin: 0; text-wrap: pretty; }
+code, kbd { font-family: var(--mono); font-size: .86em; }
+:focus-visible { outline: 3px solid var(--traco); outline-offset: 3px; border-radius: 4px; }
+.largura { width: 100%; max-width: 1180px; margin-inline: auto; padding-inline: clamp(18px, 4vw, 44px); }
+
+/* ------------------------------------------------------------ topo */
+.topo { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-block: 22px; }
+.marca { display: flex; align-items: baseline; gap: 14px; }
+.marca, .topo nav a { white-space: nowrap; }
+.marca b { font-family: var(--titulo); font-weight: 800; font-size: 30px; letter-spacing: .01em; }
+.marca a { font-size: 15px; color: rgba(243, 246, 250, .82); text-underline-offset: 3px; }
+.topo nav { display: flex; gap: clamp(14px, 2.4vw, 28px); font-weight: 500; font-size: 16px; }
+.topo nav a { text-decoration: none; padding: 6px 2px; border-bottom: 2px solid transparent; }
+.topo nav a:hover { border-bottom-color: var(--traco); }
+@media (max-width: 640px) { .topo nav a.some { display: none; } }
+
+/* ------------------------------------------------------------ abertura */
+.abertura { display: grid; grid-template-columns: minmax(0, .92fr) minmax(0, 1.08fr); gap: clamp(20px, 4vw, 56px); align-items: center; padding-block: clamp(12px, 3vw, 36px) clamp(36px, 6vw, 80px); }
+.abertura > div:first-child { container-type: inline-size; }
+/* duas colunas: quatro linhas curtas; uma coluna larga: cada frase numa linha */
+.abertura h1 { font-size: clamp(3rem, 21cqi, 6.8rem); text-transform: uppercase; }
+.abertura h1 span { display: block; }
+.abertura .resumo { font-size: clamp(1.1rem, 1.6vw, 1.3rem); max-width: 34ch; margin-top: 26px; }
+.botoes { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 30px; }
+.botao { display: inline-flex; align-items: center; gap: 9px; min-height: 50px; padding: 0 22px; border-radius: 6px; font-weight: 600; font-size: 17px; text-decoration: none; background: var(--papel); color: var(--tinta); border: 2px solid var(--papel); }
+.botao:hover { background: #fff; border-color: #fff; }
+.botao.vazado { background: transparent; color: var(--papel); }
+.botao.vazado:hover { background: rgba(255, 255, 255, .12); }
+.botao svg { width: 18px; height: 18px; fill: currentColor; flex: none; }
+
+.bancada { position: relative; }
+.mesa-caixa { position: relative; }
+#mesa { width: 100%; aspect-ratio: 1; }
+/* só a placa segura o toque; no resto do desenho o dedo continua rolando a página */
+#area { position: absolute; left: 44.1%; top: 44.1%; width: 50.8%; height: 50.8%; touch-action: none; cursor: crosshair; border-radius: 4%; }
+.leitura { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 14px 18px; min-height: 76px; margin-top: 6px; padding: 14px 18px; background: var(--base-noite); border-radius: 8px; }
+.leitura .tecla { min-width: 58px; height: 48px; display: grid; place-items: center; padding: 0 12px; border-radius: 7px; background: var(--papel); color: var(--tinta); font-family: var(--mono); font-weight: 500; font-size: 17px; box-shadow: 0 4px 0 #b9c4d4; }
+.leitura .tecla.vazia { background: transparent; color: rgba(243, 246, 250, .6); box-shadow: none; border: 2px dashed rgba(243, 246, 250, .35); }
+.leitura strong { display: block; font-family: var(--titulo); font-weight: 800; font-size: 28px; line-height: 1; text-transform: uppercase; }
+.leitura span { font-size: 15.5px; color: rgba(243, 246, 250, .86); }
+.gestos { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 6px; margin-top: 10px; }
+.gestos button { aspect-ratio: 1; padding: 0; border: 2px solid transparent; border-radius: 6px; background: rgba(15, 47, 88, .72); color: var(--papel); cursor: pointer; }
+.gestos button:hover { border-color: var(--traco); }
+.gestos button[aria-pressed="true"] { background: var(--traco); color: var(--tinta); }
+.gestos svg { width: 100%; height: 100%; }
+.dica { margin-top: 10px; font-size: 15px; color: rgba(243, 246, 250, .86); }
+@media (max-width: 560px) { .abertura h1.titulo { font-size: 20.5cqi; } }
+@media (max-width: 900px) {
+  .abertura { grid-template-columns: 1fr; }
+  .abertura h1 { font-size: 12.4cqi; }
+  .abertura .resumo { max-width: 46ch; }
+}
+
+/* ------------------------------------------------------------ seções sobre a base */
+section { padding-block: clamp(44px, 7vw, 92px); }
+.cabeca { max-width: 62ch; margin-bottom: clamp(24px, 4vw, 44px); }
+.cabeca h2 { font-size: clamp(2.5rem, 5.6vw, 4.4rem); text-transform: uppercase; margin-bottom: 16px; }
+.cabeca p { font-size: 1.1rem; }
+
+.passos { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; counter-reset: passo; }
+.passos li { counter-increment: passo; display: flex; flex-direction: column; background: var(--base-funda); border-radius: 10px; padding: 18px 18px 20px; }
+.passos h3 { font-size: 1.7rem; text-transform: uppercase; display: flex; gap: 10px; align-items: baseline; }
+.passos h3::before { content: counter(passo); color: var(--traco); }
+.passos p { font-size: 16px; margin-top: 8px; color: rgba(243, 246, 250, .9); }
+.passos .quadro { margin-top: auto; padding-top: 16px; }
+.passos svg { width: 100%; height: auto; aspect-ratio: 1; background: var(--base-noite); border-radius: 8px; }
+.passos .saida { aspect-ratio: 1; background: var(--base-noite); border-radius: 8px; display: grid; place-content: center; justify-items: center; gap: 12px; padding: 14px; text-align: center; }
+.passos .saida .tecla { min-width: 76px; height: 62px; display: grid; place-items: center; padding: 0 14px; border-radius: 9px; background: var(--papel); color: var(--tinta); font-family: var(--mono); font-weight: 500; font-size: 20px; box-shadow: 0 5px 0 #b9c4d4; }
+.passos .saida span { font-size: 15px; }
+.de-quem { margin-top: 16px; font-size: 15.5px; color: rgba(243, 246, 250, .86); }
+@media (max-width: 980px) { .passos { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 520px) { .passos { grid-template-columns: 1fr; } }
+
+/* ------------------------------------------------------------ de verdade */
+.fotos { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.fotos figure { margin: 0; }
+.fotos video { width: 100%; height: auto; border-radius: 10px; background: var(--base-noite); }
+.fotos figcaption { font-size: 15.5px; margin-top: 10px; color: rgba(243, 246, 250, .9); max-width: 52ch; }
+@media (max-width: 760px) { .fotos { grid-template-columns: 1fr; } }
+
+/* ------------------------------------------------------------ rede contra moldes */
+.duelo { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.duelo > div { background: var(--base-funda); border-radius: 10px; padding: 22px; }
+.duelo h3 { font-size: 1.9rem; text-transform: uppercase; }
+.duelo .pontos { display: grid; grid-template-columns: repeat(20, minmax(0, 1fr)); gap: 5px; margin: 18px 0 16px; }
+.duelo .pontos i { aspect-ratio: 1; border-radius: 50%; background: rgba(243, 246, 250, .2); }
+.duelo .pontos i.disparou { background: var(--y); }
+.duelo .rede .pontos i.disparou { background: var(--x); }
+.duelo .numero { font-family: var(--titulo); font-weight: 800; font-size: clamp(2.6rem, 5vw, 3.8rem); line-height: 1; }
+.duelo p { font-size: 16px; margin-top: 6px; color: rgba(243, 246, 250, .9); }
+.tabela { width: 100%; max-width: 820px; border-collapse: collapse; margin-top: 22px; font-size: 16px; font-variant-numeric: tabular-nums; }
+.tabela th, .tabela td { text-align: right; padding: 10px 12px; border-bottom: 1px solid rgba(243, 246, 250, .22); }
+.tabela th:first-child, .tabela td:first-child { text-align: left; }
+.tabela thead th { font-weight: 500; color: rgba(243, 246, 250, .86); white-space: nowrap; }
+.tabela-rola { overflow-x: auto; }
+.nota { margin-top: 16px; font-size: 15.5px; color: rgba(243, 246, 250, .86); max-width: 70ch; }
+@media (max-width: 640px) { .duelo { grid-template-columns: 1fr; } }
+
+/* ------------------------------------------------------------ a folha de instruções */
+.folha { position: relative; background: var(--papel); color: var(--tinta); border-radius: 4px; padding: clamp(26px, 5vw, 60px); box-shadow: 0 30px 50px -30px rgba(6, 22, 46, .8); }
+.folha::before, .folha::after { content: ""; position: absolute; top: -14px; width: 110px; height: 30px; background: rgba(255, 200, 87, .88); }
+.folha::before { left: 8%; transform: rotate(-3deg); }
+.folha::after { right: 8%; transform: rotate(2.5deg); }
+.folha h2 { font-size: clamp(2.5rem, 5.6vw, 4.4rem); text-transform: uppercase; }
+.folha .abre { max-width: 60ch; margin-top: 14px; font-size: 1.1rem; color: var(--tinta-2); }
+.folha h3 { font-size: 1.75rem; text-transform: uppercase; margin: 0 0 12px; }
+.colunas { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: clamp(22px, 4vw, 48px); margin-top: clamp(26px, 4vw, 44px); }
+.folha table { width: 100%; border-collapse: collapse; font-size: 16.5px; }
+.folha td, .folha th { text-align: left; padding: 9px 10px 9px 0; border-bottom: 1px solid rgba(16, 41, 75, .16); vertical-align: top; }
+.folha th { font-weight: 600; }
+.folha td.q { width: 3ch; font-variant-numeric: tabular-nums; font-weight: 600; }
+.folha td small { display: block; font-size: 14.5px; color: var(--tinta-2); }
+.fazer { list-style: none; margin: clamp(30px, 5vw, 52px) 0 0; padding: 0; counter-reset: fazer; display: grid; gap: 0; }
+.fazer li { counter-increment: fazer; display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 4px 18px; padding: 20px 0; border-top: 2px solid var(--tinta); }
+.fazer li::before { content: counter(fazer); font-family: var(--titulo); font-weight: 800; font-size: 3.2rem; line-height: .85; color: var(--base); grid-row: span 3; }
+.fazer h3 { margin: 0; }
+.fazer p { max-width: 68ch; color: var(--tinta-2); }
+.fazer p + p { margin-top: 8px; }
+.comando { display: flex; align-items: stretch; margin-top: 10px; max-width: 760px; background: var(--base-noite); color: var(--papel); border-radius: 6px; overflow: hidden; }
+.comando code { flex: 1; padding: 12px 14px; overflow-x: auto; white-space: nowrap; font-size: 14.5px; }
+.comando button { flex: none; border: 0; padding: 0 16px; background: var(--base); color: var(--papel); font: 600 15px var(--texto); cursor: pointer; }
+.comando button:hover { background: #2a70c0; }
+.folha .fim { margin-top: 26px; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.folha .botao { background: var(--tinta); color: var(--papel); border-color: var(--tinta); }
+.folha .botao:hover { background: #1b3d6c; border-color: #1b3d6c; }
+.folha .botao.vazado { background: transparent; color: var(--tinta); }
+.folha .botao.vazado:hover { background: rgba(16, 41, 75, .08); }
+@media (max-width: 760px) {
+  .colunas { grid-template-columns: 1fr; }
+  .fazer li { grid-template-columns: 44px minmax(0, 1fr); gap: 4px 12px; }
+  .fazer li::before { font-size: 2.5rem; }
+}
+
+/* ------------------------------------------------------------ a beirada da mesa */
+.regua { display: flex; justify-content: space-between; padding: 0 12px 4px; margin-top: clamp(40px, 6vw, 80px); font-family: var(--titulo); font-weight: 700; font-size: 15px; color: rgba(243, 246, 250, .8); overflow: hidden; white-space: nowrap; gap: 8px; }
+footer { background: var(--madeira); background-image: linear-gradient(rgba(0, 0, 0, .16), transparent 12px); color: #f6e9dc; padding-block: 34px 44px; }
+footer .largura { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 14px 30px; font-size: 16px; }
+footer a { text-underline-offset: 3px; }
+</style>
+</head>
+<body>
+
+<header class="largura topo">
+  <div class="marca"><b>bip-mesa</b><a href="https://palis.dev/">por palis</a></div>
+  <nav aria-label="Seções">
+    <a class="some" href="#como">Como funciona</a>
+    <a class="some" href="#rede">Por que uma rede</a>
+    <a class="some" href="#monte">Monte o seu</a>
+    <a href="https://github.com/LeonardoPalis/bip-ai/tree/main/firmware/bip_mesa" target="_blank" rel="noopener">GitHub</a>
+  </nav>
+</header>
+
+<main>
+<div class="largura abertura">
+  <div>
+    <h1 class="titulo"><span>Desenhe um círculo.</span><span>A música pausa.</span></h1>
+    <p class="resumo">Um deck de atalhos sem botões: uma placa lisa de 10 cm, dois sensores de distância a laser e uma rede neural que roda dentro de um ESP32-S3. Para o computador, é só um teclado USB.</p>
+    <div class="botoes">
+      <a class="botao" href="#monte">Monte o seu</a>
+      <a class="botao vazado" href="https://github.com/LeonardoPalis/bip-ai/tree/main/firmware/bip_mesa" target="_blank" rel="noopener"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>Código no GitHub</a>
+    </div>
+  </div>
+
+  <div class="bancada">
+    <div class="mesa-caixa">
+      <canvas id="mesa" role="img" aria-label="A placa do bip-mesa vista de cima, com os dois sensores, um em cada braço."></canvas>
+      <div id="area" role="application" aria-label="A placa: desenhe um gesto aqui com o mouse ou o dedo"></div>
+    </div>
+    <div class="leitura" aria-live="polite">
+      <div class="tecla vazia" id="tecla">?</div>
+      <div><strong id="nome">Sua vez</strong><span id="detalhe">Desenhe um gesto na placa cinza, de uma vez só.</span></div>
+    </div>
+    <div class="gestos" id="gestos" role="group" aria-label="Os nove gestos: clique para ver cada um ser desenhado"></div>
+    <p class="dica">Quem responde aqui é a mesma rede que vai gravada na placa, rodando no seu navegador. Na mesa de verdade o traço vem dos dois sensores; aqui, do seu mouse ou do seu dedo na tela.</p>
+  </div>
+</div>
+
+<section id="como">
+  <div class="largura">
+    <div class="cabeca">
+      <h2>Um segundo, quatro etapas</h2>
+      <p>Tudo acontece dentro da placa, umas vinte vezes por segundo. Os quadros abaixo mostram o último gesto desenhado lá em cima.</p>
+    </div>
+    <ol class="passos">
+      <li>
+        <h3>Medir</h3>
+        <p>Cada sensor mede a distância até o dedo dentro de um cone de 27°. Um olha de lado, o outro de cima: cruzando as duas distâncias sai a posição.</p>
+        <div class="quadro"><svg id="q-cru" viewBox="0 0 100 100" role="img" aria-label="Os pontos medidos do gesto"></svg></div>
+      </li>
+      <li>
+        <h3>Recortar</h3>
+        <p>Um gesto é o trecho em movimento entre duas paradas. O traço vira 16 pontos igualmente espaçados, centrados e do mesmo tamanho.</p>
+        <div class="quadro"><svg id="q-16" viewBox="0 0 100 100" role="img" aria-label="O gesto reduzido a 16 pontos"></svg></div>
+      </li>
+      <li>
+        <h3>Classificar</h3>
+        <p>33 números entram, dez saem: os nove gestos e “nada”. São 1.386 pesos, duas camadas tanh. Abaixo de 80% de certeza, a placa não age.</p>
+        <div class="quadro"><svg id="q-rede" viewBox="0 0 100 100" role="img" aria-label="A certeza da rede para cada gesto"></svg></div>
+      </li>
+      <li>
+        <h3>Agir</h3>
+        <p>A placa se apresenta como teclado USB e aperta as teclas que você escolheu para aquele gesto. Funciona em qualquer computador, sem instalar nada.</p>
+        <div class="quadro"><div class="saida"><div class="tecla" id="q-tecla">⏯&#xFE0E;</div><span id="q-acao">tocar ou pausar</span></div></div>
+      </li>
+    </ol>
+    <p class="de-quem" id="de-quem">Exemplo: um círculo. Desenhe na placa lá em cima para ver o seu.</p>
+  </div>
+</section>
+
+<section id="bancada">
+  <div class="largura">
+    <div class="cabeca">
+      <h2>Na bancada</h2>
+      <p>A base é impressa em 3D: a placa da área de escrita e dois braços iguais, cada um com a torre onde o sensor encaixa a 210 mm da borda.</p>
+    </div>
+    <div class="fotos">
+      <figure>
+        <video src="media/gesto.mp4" poster="media/gesto.jpg" width="720" height="746" muted loop playsinline preload="metadata" data-auto></video>
+        <figcaption>Dois gestos na placa impressa. Os sensores ficam nas pontas dos braços, do lado oposto à mão, para o dedo ser a primeira coisa que o laser encontra.</figcaption>
+      </figure>
+      <figure>
+        <video src="media/fusion.mp4" poster="media/fusion.jpg" width="630" height="700" muted loop playsinline preload="metadata" data-auto></video>
+        <figcaption>O modelo sai de um script do Fusion, com todas as medidas no começo do arquivo. Os STL já vêm prontos no repositório.</figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section id="rede">
+  <div class="largura">
+    <div class="cabeca">
+      <h2>O difícil é não disparar</h2>
+      <p>Reconhecer um círculo bem feito qualquer método faz. Num painel de atalhos, o que importa é o que acontece quando a mão só está passando. De cada 100 movimentos que não são gesto, quantos disparam um atalho:</p>
+    </div>
+    <div class="duelo">
+      <div class="moldes">
+        <h3>Comparar com moldes</h3>
+        <div class="pontos" data-acesos="39" aria-hidden="true"></div>
+        <div class="numero">39 de 100</div>
+        <p>O gesto ideal mais parecido sempre parece com alguma coisa.</p>
+      </div>
+      <div class="rede">
+        <h3>Rede 24-16 tanh</h3>
+        <div class="pontos" data-acesos="3" aria-hidden="true"></div>
+        <div class="numero">3 de 100</div>
+        <p>A rede aprende uma décima resposta: “isso não é gesto”.</p>
+      </div>
+    </div>
+    <div class="tabela-rola">
+      <table class="tabela">
+        <thead><tr><th></th><th>gesto certo</th><th>trocado por outro</th><th>recusado</th><th>“nada” que disparou</th></tr></thead>
+        <tbody>
+          <tr><td>moldes</td><td>89,1%</td><td>6,5%</td><td>4,4%</td><td>38,6%</td></tr>
+          <tr><td>rede 24-16 tanh</td><td>98,1%</td><td>0,2%</td><td>1,7%</td><td>3,1%</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="nota">Medido em 4.500 exemplos sintéticos que o treino não viu. A rede aprende com 18 mil gestos gerados por programa (a forma ideal deformada em tamanho, inclinação, velocidade e tremor, e passada por um modelo dos sensores) mais os exemplos que você grava com a sua mão, que pesam dez vezes mais. Quanto ela acerta na sua mesa, só os seus exemplos dizem.</p>
+  </div>
+</section>
+
+<section id="monte">
+  <div class="largura">
+    <div class="folha">
+      <h2>Monte o seu</h2>
+      <p class="abre">Uma tarde de trabalho, contando a impressão. O firmware já leva a rede treinada: dá para usar sem treinar nada e ensinar a sua mão depois.</p>
+
+      <div class="colunas">
+        <div>
+          <h3>Peças</h3>
+          <table>
+            <tbody>
+              <tr><td class="q">1</td><td>ESP32-S3 DevKitC-1<small>a de duas portas USB-C; com uma só também dá</small></td></tr>
+              <tr><td class="q">2</td><td>sensor de distância VL53L1X<small>a plaquinha “VL53L0/1XV2”; o VL53L0X serve, com mais ruído</small></td></tr>
+              <tr><td class="q">12</td><td>fios jumper fêmea-fêmea de 30 cm</td></tr>
+              <tr><td class="q">2</td><td>cabos USB-C de dados</td></tr>
+              <tr><td class="q">1</td><td>base impressa: placa, dois braços, duas tampas<small>sem impressora, uma folha A4 com a grade resolve</small></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div>
+          <h3>Fios</h3>
+          <table>
+            <thead><tr><th>sensor</th><th>ESP32-S3</th></tr></thead>
+            <tbody>
+              <tr><td>VIN, dos dois</td><td>3V3</td></tr>
+              <tr><td>GND, dos dois</td><td>GND</td></tr>
+              <tr><td>SDA, dos dois</td><td>pino 8</td></tr>
+              <tr><td>SCL, dos dois</td><td>pino 9</td></tr>
+              <tr><td>XSHUT do sensor X</td><td>pino 4</td></tr>
+              <tr><td>XSHUT do sensor Y</td><td>pino 5</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <ol class="fazer">
+        <li>
+          <h3>Imprima a base</h3>
+          <p>Os STL estão em <code>cad/BipMesa/stl</code>: a placa uma vez, o braço duas vezes, as tampas uma vez. Sem suportes. Os braços encaixam na placa como peças de quebra-cabeça, e cada sensor entra na torre por cima, com a lente virada para a placa.</p>
+        </li>
+        <li>
+          <h3>Ligue os fios</h3>
+          <p>Pela tabela acima. Os dois sensores saem de fábrica no mesmo endereço; o XSHUT de cada um vai num pino próprio para a placa conseguir separá-los.</p>
+        </li>
+        <li>
+          <h3>Prepare o computador</h3>
+          <p>Python 3.10 ou mais novo. O PlatformIO grava a placa; o resto é para o app e o treino.</p>
+          <div class="comando"><code>git clone https://github.com/LeonardoPalis/bip-ai.git &amp;&amp; cd bip-ai/firmware/bip_mesa</code><button type="button" data-copia="git clone https://github.com/LeonardoPalis/bip-ai.git &amp;&amp; cd bip-ai/firmware/bip_mesa">Copiar</button></div>
+          <div class="comando"><code>pip install -r requirements.txt platformio</code><button type="button" data-copia="pip install -r requirements.txt platformio">Copiar</button></div>
+        </li>
+        <li>
+          <h3>Grave a placa</h3>
+          <p>Com o cabo na porta marcada UART.</p>
+          <div class="comando"><code>pio run -t upload</code><button type="button" data-copia="pio run -t upload">Copiar</button></div>
+        </li>
+        <li>
+          <h3>Abra o app e escolha as ações</h3>
+          <p>O app mostra o traço ao vivo, a leitura de cada sensor e um menu para cada gesto: teclas de mídia, atalhos, qualquer combinação de teclas ou um texto para digitar. A escolha fica gravada na placa. Ligue também o segundo cabo, na porta USB: é por ela que a placa vira teclado.</p>
+          <div class="comando"><code>python tools/mesa.py app /dev/cu.usbserial-XXXX</code><button type="button" data-copia="python tools/mesa.py app /dev/cu.usbserial-XXXX">Copiar</button></div>
+        </li>
+        <li>
+          <h3>Ensine a rede com a sua mão</h3>
+          <p>No app, grave uns 20 a 30 exemplos de cada gesto e também os movimentos que não devem disparar. Depois treine de novo e regrave a placa.</p>
+          <div class="comando"><code>python tools/mesa.py gestos &amp;&amp; pio run -t upload</code><button type="button" data-copia="python tools/mesa.py gestos &amp;&amp; pio run -t upload">Copiar</button></div>
+        </li>
+      </ol>
+
+      <div class="fim">
+        <a class="botao" href="https://github.com/LeonardoPalis/bip-ai/tree/main/firmware/bip_mesa" target="_blank" rel="noopener">Ler o passo a passo completo</a>
+        <a class="botao vazado" href="https://github.com/LeonardoPalis/bip-ai/tree/main/cad/BipMesa" target="_blank" rel="noopener">Baixar os STL</a>
+      </div>
+    </div>
+  </div>
+</section>
+</main>
+
+<div class="largura regua" aria-hidden="true" id="regua"></div>
+<footer>
+  <div class="largura">
+    <span>bip-mesa é parte do <a href="../">Bip</a>, feito por <a href="https://palis.dev/">Leonardo Palis</a>.</span>
+    <span><a href="https://www.instagram.com/palis.dev/" target="_blank" rel="noopener">@palis.dev no Instagram</a></span>
+  </div>
+</footer>
+
+<script src="rede.js"></script>
+<script src="gesto.js"></script>
+<script>
+(() => {
+  const R = window.REDE, G = window.Gesto;
+  const NADA = R.nomes.length - 1;
+  const $ = (id) => document.getElementById(id);
+  const calmo = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const COR = { pla: "#a9a7a0", plaSombra: "#7d7b75", x: "#5eead4", y: "#ff8f7a", traco: "#ffc857", papel: "#f3f6fa", noite: "#0f2f58" };
+  // Exemplos de ação para cada gesto. No deck de verdade, quem escolhe é você, no app.
+  const ACOES = [["⏯\uFE0E", "tocar ou pausar"], ["⌃⌘Q", "bloquear a tela"], ["⌘Z", "desfazer"], ["⌘V", "colar"], ["⌘␣", "abrir a busca"],
+                 ["⏭\uFE0E", "próxima faixa"], ["⏮\uFE0E", "faixa anterior"], ["Vol+", "aumentar o volume"], ["Vol−", "baixar o volume"]];
+
+  // ---------------------------------------------------------------- a mesa
+  // Milímetros, como no firmware: origem no canto de baixo à esquerda da área, y para cima.
+  // No desenho os braços estão encurtados; as distâncias mostradas são as de verdade (210 mm até a borda).
+  const VISTA = { x0: -128, x1: 128, y0: -28, y1: 228 };
+  const SENSOR_X = [-106, 50], SENSOR_Y = [50, 206], DIST = 210;
+  const tela = $("mesa"), c = tela.getContext("2d"), area = $("area");
+  let escala = 1, traco = [], dedo = null, fantasma = null, quadroPedido = false;
+
+  const px = (x, y) => [(x - VISTA.x0) * escala, (VISTA.y1 - y) * escala];
+  function mm(evento) {
+    const r = tela.getBoundingClientRect();
+    return [VISTA.x0 + ((evento.clientX - r.left) / r.width) * (VISTA.x1 - VISTA.x0),
+            VISTA.y1 - ((evento.clientY - r.top) / r.height) * (VISTA.y1 - VISTA.y0)];
+  }
+  function ajusta() {
+    const lado = tela.clientWidth, dpr = Math.min(devicePixelRatio || 1, 2);
+    tela.width = tela.height = Math.round(lado * dpr);
+    escala = (lado * dpr) / (VISTA.x1 - VISTA.x0);
+    pede();
+  }
+  function caixa(x0, y0, x1, y1, raio, cor) {
+    const [a, b] = px(x0, y1), [d, e] = px(x1, y0);
+    c.fillStyle = cor;
+    c.beginPath(); c.roundRect(a, b, d - a, e - b, raio * escala); c.fill();
+  }
+  function cone(de, angulo, cor) {
+    const abre = (13.5 * Math.PI) / 180, longe = 260;
+    const [x, y] = px(...de);
+    c.fillStyle = cor;
+    c.beginPath(); c.moveTo(x, y);
+    for (const a of [angulo - abre, angulo + abre]) c.lineTo(...px(de[0] + longe * Math.cos(a), de[1] + longe * Math.sin(a)));
+    c.closePath(); c.fill();
+  }
+  function texto(t, x, y, cor, alinhamento = "left", tamanho = 6.2) {
+    c.fillStyle = cor; c.textAlign = alinhamento; c.textBaseline = "middle";
+    c.font = `600 ${tamanho * escala}px Barlow, system-ui, sans-serif`;
+    c.fillText(t, ...px(x, y));
+  }
+  function desenha() {
+    quadroPedido = false;
+    c.clearRect(0, 0, tela.width, tela.height);
+    // sombra e peças impressas
+    caixa(-13, -19, 119, 113, 5, "rgba(6, 22, 46, .35)");
+    caixa(-106, 42, -15, 58, 1, COR.plaSombra);   // braço X
+    caixa(42, 115, 58, 206, 1, COR.plaSombra);    // braço Y
+    caixa(-15, -15, 115, 115, 5, COR.pla);        // placa
+    c.strokeStyle = "rgba(60, 58, 54, .55)"; c.lineWidth = 0.5 * escala;
+    c.strokeRect(...px(0, 100), 100 * escala, 100 * escala);  // o friso da área
+    c.fillStyle = "rgba(60, 58, 54, .38)";
+    for (let i = 0; i <= 5; i++) for (let j = 0; j <= 5; j++) { c.beginPath(); c.arc(...px(i * 20, j * 20), 0.9 * escala, 0, 7); c.fill(); }
+    for (let i = 0; i < 5; i++) for (let j = 0; j < 5; j++) { const [a, b] = px(10 + i * 20, 10 + j * 20); c.fillRect(a - 0.8 * escala, b - 0.8 * escala, 1.6 * escala, 1.6 * escala); }
+    // os cones dos sensores e as torres
+    cone(SENSOR_X, 0, "rgba(94, 234, 212, .10)");
+    cone(SENSOR_Y, -Math.PI / 2, "rgba(255, 143, 122, .10)");
+    caixa(-118, 38, -104, 62, 2, COR.noite); caixa(38, 204, 62, 218, 2, COR.noite);
+    caixa(-107, 46, -104, 54, 1, COR.x); caixa(46, 204, 54, 207, 1, COR.y);
+    texto("sensor X", -118, 68, COR.x); texto("sensor Y", 66, 211, COR.y);
+    // o corte nos braços: no desenho eles são mais curtos que os 210 mm de verdade
+    c.strokeStyle = "#1f5fa8"; c.lineWidth = 2.4 * escala;
+    c.beginPath(); c.moveTo(...px(-63, 60)); c.lineTo(...px(-57, 40)); c.moveTo(...px(40, 158)); c.lineTo(...px(60, 164)); c.stroke();
+    // o traço
+    const pontos = fantasma ? fantasma.pontos.slice(0, fantasma.ate) : traco;
+    if (pontos.length > 1) {
+      c.strokeStyle = COR.traco; c.lineWidth = 3.2 * escala; c.lineCap = c.lineJoin = "round";
+      c.beginPath(); pontos.forEach((p, i) => (i ? c.lineTo(...px(...p)) : c.moveTo(...px(...p)))); c.stroke();
+    }
+    // o dedo e o que cada sensor mede até ele
+    const ponta = fantasma ? pontos[pontos.length - 1] : dedo;
+    if (ponta) {
+      const [x, y] = ponta;
+      c.lineWidth = 1.2 * escala; c.setLineDash([3 * escala, 2.4 * escala]);
+      c.strokeStyle = COR.x; c.beginPath(); c.moveTo(...px(...SENSOR_X)); c.lineTo(...px(x, y)); c.stroke();
+      c.strokeStyle = COR.y; c.beginPath(); c.moveTo(...px(...SENSOR_Y)); c.lineTo(...px(x, y)); c.stroke();
+      c.setLineDash([]);
+      c.fillStyle = COR.traco; c.beginPath(); c.arc(...px(x, y), 4.4 * escala, 0, 7); c.fill();
+      c.strokeStyle = COR.noite; c.lineWidth = 1.2 * escala; c.stroke();
+      const dx = Math.round(Math.hypot(DIST + x, y - 50)), dy = Math.round(Math.hypot(x - 50, DIST + 100 - y));
+      texto(`${dx} mm`, -118, 30, COR.x); texto(`${dy} mm`, 66, 221, COR.y);
+    } else {
+      texto("210 mm até a borda", -118, 30, "rgba(243, 246, 250, .8)", "left", 5.4);
+    }
+  }
+  function pede() { if (!quadroPedido) { quadroPedido = true; requestAnimationFrame(desenha); } }
+
+  // ---------------------------------------------------------------- o resultado
+  function mostra(pontos, r, origem) {
+    const tecla = $("tecla"), nome = $("nome"), detalhe = $("detalhe");
+    const certeza = `${Math.round(r.p * 100)}% de certeza`;
+    if (!r.f) {
+      tecla.className = "tecla vazia"; tecla.textContent = "?";
+      nome.textContent = "Curto demais";
+      detalhe.textContent = "Desenhe maior, com uns 4 a 8 cm, sem soltar no meio.";
+    } else if (r.i === NADA) {
+      tecla.className = "tecla vazia"; tecla.textContent = "–";
+      nome.textContent = "Nada";
+      detalhe.textContent = r.palpite === NADA ? `A rede disse que isso não é um gesto (${certeza}). Nenhuma tecla sai.`
+        : `Parecia ${R.rotulos[r.palpite]}, mas só com ${certeza}: abaixo de 80% a placa não age.`;
+    } else {
+      tecla.className = "tecla"; tecla.textContent = ACOES[r.i][0];
+      nome.textContent = R.rotulos[r.i];
+      detalhe.textContent = `${certeza}. Neste exemplo, o gesto está ligado a ${ACOES[r.i][1]}.`;
+    }
+    document.querySelectorAll("#gestos button").forEach((b, i) => b.setAttribute("aria-pressed", String(r.f && i === r.i)));
+    if (r.f) etapas(pontos, r, origem);
+  }
+
+  // ---------------------------------------------------------------- os quadros das quatro etapas
+  const svg = (id, dentro) => { $(id).innerHTML = dentro; };
+  function etapas(pontos, r, origem) {
+    const xs = pontos.map((p) => p[0]), ys = pontos.map((p) => p[1]);
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    const lado = Math.max(x1 - x0, y1 - y0, 1), k = 64 / lado;
+    const cru = pontos.filter((_, i) => i % Math.max(1, Math.ceil(pontos.length / 36)) === 0)
+      .map(([x, y]) => `<circle cx="${(50 + (x - (x0 + x1) / 2) * k).toFixed(1)}" cy="${(50 - (y - (y0 + y1) / 2) * k).toFixed(1)}" r="1.5"/>`).join("");
+    svg("q-cru", `<g fill="${COR.traco}">${cru}</g><text x="50" y="94" text-anchor="middle" font-size="6.5" fill="${COR.papel}" font-family="Barlow, sans-serif">o traço, ponto a ponto</text>`);
+
+    const p16 = []; for (let i = 0; i < 16; i++) p16.push([50 + r.f[2 * i] * 64, 50 - r.f[2 * i + 1] * 64]);
+    svg("q-16", `<polyline points="${p16.map((p) => p.map((v) => v.toFixed(1)).join(",")).join(" ")}" fill="none" stroke="rgba(243,246,250,.4)" stroke-width="1"/>
+      <g fill="${COR.traco}">${p16.map((p, i) => `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="${i ? 2 : 3.2}"/>`).join("")}</g>
+      <text x="50" y="94" text-anchor="middle" font-size="6.5" fill="${COR.papel}" font-family="Barlow, sans-serif">16 pontos, começando no maior</text>`);
+
+    const barras = r.prob.map((p, i) => {
+      const y = 7 + i * 8.6, vence = i === r.palpite;
+      return `<text x="33" y="${y + 4.6}" text-anchor="end" font-size="5.6" fill="${COR.papel}" font-family="Barlow, sans-serif" opacity="${vence ? 1 : 0.75}">${R.rotulos[i]}</text>
+        <rect x="36" y="${y}" width="58" height="6" rx="1" fill="rgba(243,246,250,.12)"/>
+        <rect x="36" y="${y}" width="${(58 * p).toFixed(1)}" height="6" rx="1" fill="${vence ? COR.traco : "rgba(243,246,250,.55)"}"/>`;
+    }).join("");
+    svg("q-rede", `${barras}<line x1="${36 + 58 * R.limiar}" x2="${36 + 58 * R.limiar}" y1="4" y2="94" stroke="${COR.y}" stroke-width=".8" stroke-dasharray="2 1.6"/>
+      <text x="${36 + 58 * R.limiar}" y="99" text-anchor="middle" font-size="5" fill="${COR.y}" font-family="Barlow, sans-serif">80%</text>`);
+
+    const agiu = r.i !== NADA;
+    $("q-tecla").textContent = agiu ? ACOES[r.i][0] : "–";
+    $("q-acao").textContent = agiu ? ACOES[r.i][1] : "nenhuma tecla sai";
+    $("de-quem").textContent = origem === "seu" ? "Este é o gesto que você acabou de desenhar." : `Exemplo: ${R.rotulos[r.palpite]}. Desenhe na placa lá em cima para ver o seu.`;
+  }
+
+  // ---------------------------------------------------------------- desenhar com o mouse ou o dedo
+  let desenhando = false;
+  area.addEventListener("pointerdown", (e) => {
+    fantasma = null; desenhando = true; area.setPointerCapture(e.pointerId);
+    dedo = mm(e); traco = [dedo]; pede();
+  });
+  area.addEventListener("pointermove", (e) => {
+    if (!desenhando) return;
+    const juntos = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+    for (const ev of juntos.length ? juntos : [e]) {
+      const p = mm(ev), u = traco[traco.length - 1];
+      if (Math.hypot(p[0] - u[0], p[1] - u[1]) > 0.6) traco.push(p);
+    }
+    dedo = traco[traco.length - 1]; pede();
+  });
+  for (const fim of ["pointerup", "pointercancel"]) {
+    area.addEventListener(fim, () => {
+      if (!desenhando) return;
+      desenhando = false; dedo = null;
+      // um risco rápido chega com poucos pontos do mouse: completa a cada 2 mm, como a placa mediria
+      const cheio = [traco[0]];
+      for (let i = 1; i < traco.length; i++) {
+        const a = traco[i - 1], b = traco[i], n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 2);
+        for (let k = 1; k <= n; k++) cheio.push([a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]);
+      }
+      traco = cheio; pede();
+      mostra(traco, G.classifica(traco), "seu");
+    });
+  }
+
+  // ---------------------------------------------------------------- os nove gestos e o exemplo desenhado sozinho
+  function aoLongo(forma, n) {
+    const p = forma.map(([x, y]) => [20 + 60 * x, 20 + 60 * y]), acum = [0];
+    for (let i = 1; i < p.length; i++) acum.push(acum[i - 1] + Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]));
+    const saida = []; let j = 0;
+    for (let k = 0; k < n; k++) {
+      const alvo = (acum[acum.length - 1] * k) / (n - 1);
+      while (j < acum.length - 2 && acum[j + 1] < alvo) j++;
+      const t = (alvo - acum[j]) / (acum[j + 1] - acum[j] || 1);
+      saida.push([p[j][0] + t * (p[j + 1][0] - p[j][0]), p[j][1] + t * (p[j + 1][1] - p[j][1])]);
+    }
+    return saida;
+  }
+  function exemplo(i, animado) {
+    const pontos = aoLongo(R.moldes[R.nomes[i]], 64);
+    const fecha = () => { fantasma = null; traco = pontos; dedo = null; pede(); mostra(pontos, G.classifica(pontos), "exemplo"); };
+    if (!animado || calmo) return fecha();
+    const comeco = performance.now(), dura = 900;
+    fantasma = { pontos, ate: 1 };
+    const meu = fantasma;
+    (function passo(agora) {
+      if (fantasma !== meu) return;
+      const t = Math.min(1, (agora - comeco) / dura);
+      meu.ate = Math.max(1, Math.round((t * t * (3 - 2 * t)) * pontos.length));
+      pede();
+      t < 1 ? requestAnimationFrame(passo) : fecha();
+    })(comeco);
+  }
+  $("gestos").innerHTML = R.nomes.slice(0, NADA).map((nome, i) => {
+    const forma = R.moldes[nome].map(([x, y]) => `${(22 + 56 * x).toFixed(1)},${(78 - 56 * y).toFixed(1)}`);
+    const [cx, cy] = forma[0].split(",");
+    return `<button type="button" aria-pressed="false" data-i="${i}" title="${R.rotulos[i]}" aria-label="Ver o gesto ${R.rotulos[i]}">
+      <svg viewBox="0 0 100 100" aria-hidden="true"><polyline points="${forma.join(" ")}" fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/><circle cx="${cx}" cy="${cy}" r="8" fill="currentColor"/></svg></button>`;
+  }).join("");
+  $("gestos").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) exemplo(Number(b.dataset.i), true); });
+
+  // ---------------------------------------------------------------- o resto da página
+  document.querySelectorAll(".pontos").forEach((el) => {
+    // os que disparam ficam espalhados, sempre nas mesmas casas
+    const ordem = Array.from({ length: 100 }, (_, i) => i).sort((a, b) => ((a * 61 + 17) % 101) - ((b * 61 + 17) % 101));
+    const acesos = new Set(ordem.slice(0, Number(el.dataset.acesos)));
+    el.innerHTML = Array.from({ length: 100 }, (_, i) => `<i${acesos.has(i) ? ' class="disparou"' : ""}></i>`).join("");
+  });
+  document.querySelectorAll("[data-copia]").forEach((b) => b.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(b.dataset.copia); b.textContent = "Copiado"; }
+    catch { b.textContent = "Selecione e copie"; }
+    setTimeout(() => (b.textContent = "Copiar"), 1600);
+  }));
+  $("regua").innerHTML = Array.from({ length: 30 }, (_, i) => `<span>${i + 1}</span>`).join("");
+  // os vídeos tocam sozinhos só quando aparecem, e só para quem não pediu menos movimento
+  const videos = document.querySelectorAll("video[data-auto]");
+  if (calmo) videos.forEach((v) => (v.controls = true));
+  else {
+    const olho = new IntersectionObserver((vistos) => vistos.forEach((v) => (v.isIntersecting ? v.target.play().catch(() => {}) : v.target.pause())), { threshold: 0.35 });
+    videos.forEach((v) => olho.observe(v));
+  }
+
+  new ResizeObserver(ajusta).observe(tela);
+  ajusta();
+  // a abertura: o círculo se desenha uma vez, e depois é a vez de quem visita
+  const pronto = () => { exemplo(0, true); setTimeout(() => { if (!desenhando && !fantasma) { $("nome").textContent = "Sua vez"; $("detalhe").textContent = "Desenhe um gesto na placa cinza, de uma vez só, ou clique num dos nove abaixo."; } }, 3600); };
+  (document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve()).then(() => setTimeout(pronto, 350));
+})();
+</script>
+</body>
+</html>

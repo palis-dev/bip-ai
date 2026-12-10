@@ -1,0 +1,10 @@
+{
+	"autodeskProduct": "Fusion",
+	"type": "script",
+	"author": "",
+	"description": {
+		"": "Base da mesa de escrita: placa de 100 x 100 mm com os pontos de calibração e dois braços com o encaixe dos sensores de distância"
+	},
+	"supportedOS": "windows|mac",
+	"editEnabled": true
+}

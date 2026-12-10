@@ -1,0 +1,607 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bip mesa</title>
+<style>
+  :root {
+    --fundo: #101214; --painel: #181b1e; --linha: #2a2e33; --texto: #e9e6df; --apagado: #8a8f96;
+    --traco: #ffb454; --x: #4fd1c5; --y: #ff7a6b; --erro: #ff5d5d; --ok: #7bd88f;
+    --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--fundo); color: var(--texto);
+    font: 14px/1.4 -apple-system, "Helvetica Neue", sans-serif;
+    display: grid; grid-template-columns: 340px minmax(0, 1fr) 320px; gap: 16px; padding: 16px;
+  }
+  #palco { position: relative; min-height: 0; display: flex; align-items: center; justify-content: center; }
+  #mesa { width: 100%; height: 100%; display: block; }
+  #aviso {
+    position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%);
+    background: var(--painel); border: 1px solid var(--linha); border-radius: 8px;
+    padding: 8px 14px; color: var(--apagado); white-space: nowrap;
+  }
+  #aviso.erro { color: var(--erro); border-color: var(--erro); }
+  #aviso[hidden] { display: none; }
+  aside { display: flex; flex-direction: column; gap: 12px; min-height: 0; overflow-y: auto; }
+  section { background: var(--painel); border: 1px solid var(--linha); border-radius: 10px; padding: 12px 14px; }
+  h1 { font-size: 15px; margin: 0; font-weight: 600; letter-spacing: 0.02em; }
+  h2 { font-size: 11px; margin: 0 0 8px; font-weight: 600; color: var(--apagado); text-transform: uppercase; letter-spacing: 0.08em; }
+  #topo { display: flex; align-items: center; justify-content: space-between; }
+  #estado { font-size: 12px; color: var(--apagado); display: flex; align-items: center; gap: 6px; }
+  #estado::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--apagado); }
+  #estado.ligado::before { background: var(--ok); }
+  #estado.caido::before { background: var(--erro); }
+  #placa { margin-top: 6px; font-size: 12px; color: var(--apagado); }
+  table { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 13px; }
+  th { text-align: right; font-weight: 400; color: var(--apagado); font-size: 11px; padding-bottom: 4px; }
+  th:first-child, td:first-child { text-align: left; }
+  td { text-align: right; padding: 2px 0; font-variant-numeric: tabular-nums; }
+  td.fora { color: var(--apagado); }
+  .cx { color: var(--x); } .cy { color: var(--y); }
+  #posicao { font-family: var(--mono); font-size: 22px; font-variant-numeric: tabular-nums; }
+  #posicao small { font-size: 12px; color: var(--apagado); }
+  #fonte { margin-top: 4px; font-size: 12px; color: var(--apagado); }
+  canvas.onda { width: 100%; height: 64px; display: block; }
+  canvas.onda + canvas.onda { margin-top: 6px; }
+  label { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 4px 0; }
+  label span { color: var(--apagado); }
+  input[type=range] { width: 130px; accent-color: var(--traco); }
+  select, button {
+    font: inherit; color: var(--texto); background: var(--fundo);
+    border: 1px solid var(--linha); border-radius: 6px; padding: 5px 10px;
+  }
+  button { cursor: pointer; }
+  button:hover { border-color: var(--apagado); }
+  #botoes { display: flex; gap: 8px; margin-top: 8px; }
+  #botoes button { flex: 1; }
+  #ultimo { display: flex; align-items: center; gap: 12px; min-height: 64px; }
+  #ultimo canvas { width: 64px; height: 64px; flex: none; }
+  #ultimo-nome { font-size: 20px; font-weight: 600; }
+  #ultimo-nome.nada { color: var(--apagado); font-weight: 400; font-size: 15px; }
+  #ultimo-acao { font-size: 12px; color: var(--apagado); margin-top: 2px; }
+  .gesto { display: grid; grid-template-columns: 34px 74px minmax(0, 1fr) 28px; align-items: center; gap: 8px;
+           padding: 5px 6px; margin: 0 -6px; border-radius: 8px; transition: background 0.6s; }
+  .gesto.aceso { background: rgba(255, 180, 84, 0.22); transition: none; }
+  .gesto svg { width: 34px; height: 34px; display: block; }
+  .gesto svg polyline { fill: none; stroke: var(--traco); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .gesto svg circle { fill: var(--ok); }
+  .gesto select { width: 100%; padding: 4px 6px; }
+  .gesto button { padding: 3px 0; }
+  #usb { font-size: 12px; color: var(--apagado); margin-bottom: 8px; }
+  #usb.desligado { color: var(--traco); }
+  .nota { font-size: 12px; color: var(--apagado); margin: 6px 0 0; }
+  label.caixa { justify-content: flex-start; margin-top: 6px; }
+  dialog { background: var(--painel); color: var(--texto); border: 1px solid var(--linha); border-radius: 12px;
+           padding: 18px 20px; width: 340px; }
+  dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
+  dialog h3 { margin: 0 0 8px; font-size: 15px; }
+  dialog p { margin: 0 0 12px; color: var(--apagado); font-size: 13px; }
+  dialog input { width: 100%; font: inherit; color: var(--texto); background: var(--fundo);
+                 border: 1px solid var(--linha); border-radius: 6px; padding: 6px 8px; }
+  dialog .fim { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+  #capturado { font-family: var(--mono); font-size: 18px; min-height: 28px; }
+  @media (max-width: 1080px) {
+    body { grid-template-columns: minmax(0, 1fr) 320px; }
+    #lado-gestos { grid-column: 1 / -1; grid-row: 2; }
+  }
+  @media (max-width: 760px) {
+    body { grid-template-columns: 1fr; grid-template-rows: minmax(300px, 60vh) auto; }
+    #lado-gestos { grid-row: auto; }
+  }
+</style>
+</head>
+<body>
+<aside id="lado-gestos">
+  <section>
+    <h2>Último gesto</h2>
+    <div id="ultimo">
+      <canvas id="ultimo-forma"></canvas>
+      <div><div id="ultimo-nome" class="nada">desenhe um gesto na área</div><div id="ultimo-acao"></div></div>
+    </div>
+  </section>
+  <section>
+    <h2>Gestos e ações</h2>
+    <div id="usb">—</div>
+    <div id="lista-gestos"></div>
+    <label class="caixa"><input type="checkbox" id="pausa"> <span>Pausar: reconhece, mas não executa</span></label>
+    <p class="nota">Pare o dedo um instante antes e depois de desenhar. A ação sai pela porta USB nativa da placa, como um teclado.</p>
+  </section>
+  <section>
+    <h2>Ensinar com a sua mão</h2>
+    <label><span>Gravar como</span><select id="ensinar"><option value="">não gravar</option></select></label>
+    <p class="nota" id="ensinados">A rede foi treinada com gestos sintéticos. Escolha um gesto, desenhe-o várias vezes e depois rode <code>mesa.py gestos</code>: os seus exemplos entram no treino.</p>
+  </section>
+</aside>
+<dialog id="dialogo">
+  <h3 id="dialogo-titulo"></h3>
+  <p id="dialogo-texto"></p>
+  <div id="capturado"></div>
+  <input id="dialogo-entrada" maxlength="40" autocomplete="off">
+  <div class="fim"><button id="dialogo-cancela">Cancelar</button><button id="dialogo-ok">Usar</button></div>
+</dialog>
+<div id="palco">
+  <canvas id="mesa"></canvas>
+  <div id="aviso">esperando a placa…</div>
+</div>
+<aside>
+  <section>
+    <div id="topo"><h1>Bip mesa</h1><div id="estado">ligando</div></div>
+    <div id="placa">—</div>
+  </section>
+  <section>
+    <h2>Caneta</h2>
+    <div id="posicao">—</div>
+    <div id="fonte">—</div>
+  </section>
+  <section>
+    <h2>Sensores</h2>
+    <table>
+      <tr><th></th><th>distância</th><th>sinal</th><th>luz</th></tr>
+      <tr><td class="cx">X</td><td id="dx">—</td><td id="sx">—</td><td id="ax">—</td></tr>
+      <tr><td class="cy">Y</td><td id="dy">—</td><td id="sy">—</td><td id="ay">—</td></tr>
+    </table>
+    <div id="taxa" style="margin-top:6px;font-size:12px;color:var(--apagado)">—</div>
+  </section>
+  <section>
+    <h2>Distâncias nos últimos 10 s</h2>
+    <canvas class="onda" id="onda-x"></canvas>
+    <canvas class="onda" id="onda-y"></canvas>
+  </section>
+  <section>
+    <h2>Desenho</h2>
+    <label><span>Posição</span>
+      <select id="modo">
+        <option value="auto">automática</option>
+        <option value="modelo">rede da placa</option>
+        <option value="cru">distâncias cruas</option>
+      </select>
+    </label>
+    <label><span>Suavizar</span><input id="suave" type="range" min="0" max="0.9" step="0.05" value="0.5"></label>
+    <label><span>Rastro</span>
+      <select id="rastro">
+        <option value="3">3 s</option>
+        <option value="8">8 s</option>
+        <option value="0" selected>fica na tela</option>
+      </select>
+    </label>
+    <div id="botoes"><button id="limpar">Limpar (C)</button><button id="salvar">Salvar PNG</button></div>
+  </section>
+</aside>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const cor = (nome) => getComputedStyle(document.documentElement).getPropertyValue(nome).trim();
+
+let AREA = 100, DIST = 210;
+const MARGEM = 18;          // mm de folga em volta da área no desenho
+const JANELA_S = 10;        // quanto as ondas mostram
+
+let tracos = [];            // cada traço é uma lista de {x, y, t}; caneta fora da mesa começa outro
+let atual = null;
+let filtrado = null;
+let ultima = null;          // última amostra recebida
+let historico = [];         // {t, dx, dy} para as ondas
+let chegadas = [];          // instantes das últimas amostras, para a taxa
+let temModelo = false;
+
+// ---- o que chega da placa -------------------------------------------------
+function recebe(msg) {
+  if (msg.ev === "config") {
+    AREA = msg.area; DIST = msg.dist;
+    montaGestos(msg.gestos || []);
+    return;
+  }
+  if (msg.ev === "acoes") { mostraAcoes(msg); return; }
+  if (msg.ev === "gesto") { mostraGesto(msg); return; }
+  if (msg.ev === "estado") { mostraEstado(msg); return; }
+  if (msg.ev === "hello") {
+    temModelo = !!msg.modelo;
+    $("placa").textContent = `${msg.fw} · X ${msg.chip_x} · Y ${msg.chip_y} · ${temModelo ? "com rede" : "sem rede"}`;
+    return;
+  }
+  if (msg.ev === "erro") { avisa("placa: " + msg.msg, true); return; }
+  if (msg.ev !== "amostra") return;
+
+  const agora = performance.now() / 1000;
+  ultima = msg;
+  chegadas.push(agora);
+  while (chegadas.length && agora - chegadas[0] > 2) chegadas.shift();
+  historico.push({ t: agora, dx: msg.okx ? msg.dx : null, dy: msg.oky ? msg.dy : null });
+  while (historico.length && agora - historico[0].t > JANELA_S) historico.shift();
+
+  const p = posicao(msg);
+  if (!p) { atual = null; filtrado = null; return; }   // caneta saiu: o próximo traço não emenda neste
+  const a = Number($("suave").value);
+  filtrado = filtrado ? { x: a * filtrado.x + (1 - a) * p.x, y: a * filtrado.y + (1 - a) * p.y } : p;
+  if (!atual) { atual = []; tracos.push(atual); }
+  atual.push({ x: filtrado.x, y: filtrado.y, t: agora });
+}
+
+// Onde a caneta está, em mm. Com a rede gravada, a placa já manda x e y. Sem ela, a conta de régua:
+// cada sensor dá um eixo, com as distâncias de montagem (sensor X à esquerda, Y em cima).
+function posicao(msg) {
+  if (!msg.okx || !msg.oky) return null;
+  const modo = $("modo").value;
+  const daRede = "x" in msg && modo !== "cru";
+  if (modo === "modelo" && !daRede) return null;
+  return daRede ? { x: msg.x, y: msg.y, rede: true }
+                : { x: msg.dx - DIST, y: AREA + DIST - msg.dy, rede: false };
+}
+
+function mostraEstado(msg) {
+  const e = $("estado");
+  e.className = msg.ligado ? "ligado" : "caido";
+  e.textContent = msg.ligado ? "placa ligada" : "sem placa";
+  if (!msg.ligado) avisa("sem placa: " + (msg.erro || "tentando de novo"), true);
+}
+
+function avisa(texto, erro) {
+  const a = $("aviso");
+  a.hidden = !texto;
+  a.textContent = texto || "";
+  a.className = erro ? "erro" : "";
+}
+
+// ---- desenho ----------------------------------------------------------------
+function prepara(canvas) {
+  const r = canvas.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  const w = Math.max(1, Math.round(r.width * dpr)), h = Math.max(1, Math.round(r.height * dpr));
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  const c = canvas.getContext("2d");
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { c, w: r.width, h: r.height };
+}
+
+// Onde a área fica dentro do canvas: escala (px por mm) e o canto de cima à esquerda.
+function moldura(w, h) {
+  const lado = AREA + 2 * MARGEM;
+  const escala = Math.min(w, h) / lado;
+  return { escala, ox: (w - lado * escala) / 2 + MARGEM * escala, oy: (h - lado * escala) / 2 + MARGEM * escala };
+}
+
+function desenhaMesa(agora) {
+  const { c, w, h } = prepara($("mesa"));
+  c.clearRect(0, 0, w, h);
+  const { escala, ox, oy } = moldura(w, h);
+  const px = (x) => ox + x * escala, py = (y) => oy + (AREA - y) * escala;   // y cresce para cima
+
+  c.fillStyle = cor("--painel");
+  c.fillRect(px(0), py(AREA), AREA * escala, AREA * escala);
+  c.strokeStyle = cor("--linha"); c.lineWidth = 1;
+  c.beginPath();
+  for (let v = 0; v <= AREA + 0.01; v += 20) {
+    c.moveTo(px(v), py(0)); c.lineTo(px(v), py(AREA));
+    c.moveTo(px(0), py(v)); c.lineTo(px(AREA), py(v));
+  }
+  c.stroke();
+
+  c.font = `11px ${cor("--mono")}`;
+  c.fillStyle = cor("--x"); c.textAlign = "left"; c.textBaseline = "middle";
+  c.fillText("◀ sensor X", px(0) - MARGEM * escala + 2, py(AREA / 2));
+  c.fillStyle = cor("--y"); c.textAlign = "center"; c.textBaseline = "top";
+  c.fillText("▲ sensor Y", px(AREA / 2), py(AREA) - MARGEM * escala + 2);
+
+  const rastro = Number($("rastro").value);
+  if (rastro > 0) {
+    tracos = tracos.filter((t) => t === atual || (t.length && agora - t[t.length - 1].t < rastro));
+  }
+  c.lineCap = "round"; c.lineJoin = "round"; c.lineWidth = 2.5; c.strokeStyle = cor("--traco");
+  for (const traco of tracos) {
+    for (let i = 1; i < traco.length; i++) {
+      const a = traco[i - 1], b = traco[i];
+      if (rastro > 0) {
+        const idade = agora - b.t;
+        if (idade > rastro) continue;
+        c.globalAlpha = 1 - idade / rastro;
+      }
+      c.beginPath(); c.moveTo(px(a.x), py(a.y)); c.lineTo(px(b.x), py(b.y)); c.stroke();
+    }
+  }
+  c.globalAlpha = 1;
+  if (filtrado) {
+    c.fillStyle = cor("--texto");
+    c.beginPath(); c.arc(px(filtrado.x), py(filtrado.y), 5, 0, 2 * Math.PI); c.fill();
+  }
+}
+
+function desenhaOnda(id, chave, nomeCor, agora) {
+  const { c, w, h } = prepara($(id));
+  c.clearRect(0, 0, w, h);
+  const vals = historico.map((p) => p[chave]).filter((v) => v !== null);
+  c.font = `11px ${cor("--mono")}`; c.textBaseline = "top";
+  c.fillStyle = cor(nomeCor); c.textAlign = "left";
+  c.fillText(chave, 2, 2);
+  if (vals.length < 2) return;
+  let min = Math.min(...vals), max = Math.max(...vals);
+  if (max - min < 20) { const meio = (max + min) / 2; min = meio - 10; max = meio + 10; }
+  c.fillStyle = cor("--apagado"); c.textAlign = "right";
+  c.fillText(`${Math.round(min)}–${Math.round(max)} mm`, w - 2, 2);
+  const x = (t) => w * (1 - (agora - t) / JANELA_S);
+  const y = (v) => 16 + (h - 20) * (1 - (v - min) / (max - min));
+  c.strokeStyle = cor(nomeCor); c.lineWidth = 1.5; c.beginPath();
+  let solto = true;
+  for (const p of historico) {
+    if (p[chave] === null) { solto = true; continue; }
+    if (solto) c.moveTo(x(p.t), y(p[chave])); else c.lineTo(x(p.t), y(p[chave]));
+    solto = false;
+  }
+  c.stroke();
+}
+
+function mostraNumeros(agora) {
+  $("taxa").textContent = chegadas.length > 1
+    ? `${(chegadas.length / Math.max(0.5, agora - chegadas[0])).toFixed(0)} amostras por segundo` : "—";
+  if (!ultima) return;
+  for (const e of ["x", "y"]) {
+    const ok = ultima["ok" + e];
+    $("d" + e).textContent = ok ? `${ultima["d" + e]} mm` : "nada";
+    $("d" + e).className = ok ? "" : "fora";
+    $("s" + e).textContent = Number(ultima["s" + e]).toFixed(2);
+    $("a" + e).textContent = Number(ultima["a" + e]).toFixed(2);
+  }
+  if (agora - chegadas[chegadas.length - 1] > 1.5) { avisa("a placa parou de mandar leituras", true); return; }
+  const p = posicao(ultima);
+  if (filtrado && p) {
+    $("posicao").innerHTML = `${filtrado.x.toFixed(1)} <small>x</small> ${filtrado.y.toFixed(1)} <small>y mm</small>`;
+    $("fonte").textContent = p.rede ? "calculada pela rede na placa" : "conta de régua, sem calibração";
+    avisa("");
+  } else {
+    $("posicao").textContent = "—";
+    const falta = [!ultima.okx && "X", !ultima.oky && "Y"].filter(Boolean);
+    $("fonte").textContent = falta.length ? `sensor ${falta.join(" e ")} não vê a caneta` : "a placa não tem rede gravada";
+    avisa(falta.length ? "ponha o dedo ou a caneta na área" : "sem rede na placa: escolha \"distâncias cruas\" ou treine", false);
+  }
+}
+
+function quadro() {
+  const agora = performance.now() / 1000;
+  desenhaMesa(agora);
+  desenhaOnda("onda-x", "dx", "--x", agora);
+  desenhaOnda("onda-y", "dy", "--y", agora);
+  mostraNumeros(agora);
+  requestAnimationFrame(quadro);
+}
+
+// ---- gestos e ações ---------------------------------------------------------
+// Uma ação é {t, m, k, c, x}: t = n nenhuma, k atalho, m tecla de mídia, x digita texto; m = modificadores
+// (1 ctrl, 2 shift, 4 alt, 8 cmd); k = código HID da tecla; c = código HID de mídia; x = o texto.
+const PRONTAS = [
+  ["Mídia", [
+    ["Play / pausa", { t: "m", c: 0xCD }], ["Próxima faixa", { t: "m", c: 0xB5 }], ["Faixa anterior", { t: "m", c: 0xB6 }],
+    ["Volume +", { t: "m", c: 0xE9 }], ["Volume −", { t: "m", c: 0xEA }], ["Mudo", { t: "m", c: 0xE2 }]]],
+  ["Atalhos do macOS", [
+    ["Copiar  ⌘C", { t: "k", m: 8, k: 6 }], ["Colar  ⌘V", { t: "k", m: 8, k: 25 }], ["Desfazer  ⌘Z", { t: "k", m: 8, k: 29 }],
+    ["Salvar  ⌘S", { t: "k", m: 8, k: 22 }], ["Nova aba  ⌘T", { t: "k", m: 8, k: 23 }],
+    ["Fechar janela  ⌘W", { t: "k", m: 8, k: 26 }], ["Trocar de app  ⌘Tab", { t: "k", m: 8, k: 43 }],
+    ["Spotlight  ⌘Espaço", { t: "k", m: 8, k: 44 }], ["Captura de tela  ⌘⇧4", { t: "k", m: 10, k: 33 }],
+    ["Mission Control  ⌃↑", { t: "k", m: 1, k: 82 }], ["Bloquear a tela  ⌃⌘Q", { t: "k", m: 9, k: 20 }]]],
+  ["Teclas", [
+    ["Enter", { t: "k", k: 40 }], ["Espaço", { t: "k", k: 44 }], ["Esc", { t: "k", k: 41 }],
+    ["Seta →", { t: "k", k: 79 }], ["Seta ←", { t: "k", k: 80 }], ["Seta ↑", { t: "k", k: 82 }], ["Seta ↓", { t: "k", k: 81 }]]],
+];
+// KeyboardEvent.code -> código HID, para "Outro atalho…"
+const TECLAS = { Enter: 40, Escape: 41, Backspace: 42, Tab: 43, Space: 44, Minus: 45, Equal: 46, BracketLeft: 47,
+  BracketRight: 48, Backslash: 49, Semicolon: 51, Quote: 52, Backquote: 53, Comma: 54, Period: 55, Slash: 56,
+  Home: 74, PageUp: 75, Delete: 76, End: 77, PageDown: 78, ArrowRight: 79, ArrowLeft: 80, ArrowDown: 81, ArrowUp: 82 };
+for (let i = 0; i < 26; i++) TECLAS["Key" + String.fromCharCode(65 + i)] = 4 + i;
+for (let i = 1; i <= 9; i++) TECLAS["Digit" + i] = 29 + i;
+TECLAS.Digit0 = 39;
+for (let i = 1; i <= 12; i++) TECLAS["F" + i] = 57 + i;
+const NOME_TECLA = {};
+for (const [codigo, hid] of Object.entries(TECLAS)) {
+  NOME_TECLA[hid] = codigo.replace(/^Key|^Digit/, "").replace("Arrow", "seta ").replace("Space", "Espaço");
+}
+
+let gestos = [];            // [{id, rotulo, forma}] na ordem da placa
+let acoes = [];             // a ação de cada gesto, como a placa informou
+let usbLigado = false;
+
+const completa = (a) => ({ t: a.t || "n", m: a.m || 0, k: a.k || 0, c: a.c || 0, x: a.x || "" });
+const mesma = (a, b) => { a = completa(a); b = completa(b);
+  return a.t === b.t && (a.t === "n" || (a.t === "k" && a.m === b.m && a.k === b.k) ||
+                         (a.t === "m" && a.c === b.c) || (a.t === "x" && a.x === b.x)); };
+
+function nomeDaAcao(a) {
+  a = completa(a);
+  if (a.t === "n") return "sem ação";
+  for (const [, lista] of PRONTAS) for (const [nome, pronta] of lista) if (mesma(a, pronta)) return nome.replace(/  .*/, "");
+  if (a.t === "x") return `digita "${a.x}"`;
+  if (a.t === "m") return `mídia ${a.c}`;
+  const mods = (a.m & 1 ? "⌃" : "") + (a.m & 4 ? "⌥" : "") + (a.m & 2 ? "⇧" : "") + (a.m & 8 ? "⌘" : "");
+  return mods + (NOME_TECLA[a.k] || `tecla ${a.k}`);
+}
+
+async function manda(caminho, corpo) {
+  try {
+    const r = await fetch(caminho, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corpo) });
+    if (!r.ok) avisa(r.status === 503 ? "sem placa: o comando não foi" : "a placa recusou o comando", true);
+    return r.ok ? await r.json() : null;
+  } catch (e) { avisa("o app parou: rode mesa.py app de novo", true); return null; }
+}
+
+function miniatura(forma) {
+  const p = forma.map(([x, y]) => `${(3 + 28 * x).toFixed(1)},${(31 - 28 * y).toFixed(1)}`);
+  const [cx, cy] = p[0].split(",");
+  return `<svg viewBox="0 0 34 34"><polyline points="${p.join(" ")}"/><circle cx="${cx}" cy="${cy}" r="2.6"/></svg>`;
+}
+
+function montaGestos(lista) {
+  gestos = lista;
+  $("lista-gestos").innerHTML = "";
+  gestos.forEach((g, i) => {
+    const linha = document.createElement("div");
+    linha.className = "gesto"; linha.id = "gesto-" + i;
+    linha.innerHTML = `${miniatura(g.forma)}<span>${g.rotulo}</span><select title="Ação do gesto"></select><button title="Testar a ação agora">▶</button>`;
+    linha.querySelector("select").onchange = (e) => escolhe(i, e.target.value);
+    linha.querySelector("button").onclick = () => manda("/testar", { i });
+    $("lista-gestos").append(linha);
+  });
+  const ensinar = $("ensinar");
+  ensinar.length = 1;
+  for (const g of gestos) ensinar.add(new Option(g.rotulo, g.id));
+  ensinar.add(new Option("nada (movimento que não é gesto)", "nada"));
+  mostraAcoes({ lista: acoes, usb: usbLigado, pausado: $("pausa").checked });
+}
+
+function mostraAcoes(msg) {
+  acoes = (msg.lista || []).map(completa);
+  usbLigado = !!msg.usb;
+  $("pausa").checked = !!msg.pausado;
+  $("usb").className = usbLigado ? "" : "desligado";
+  $("usb").textContent = usbLigado ? "teclado USB ligado ao computador"
+    : "teclado USB desligado: ligue também a porta USB nativa da placa para as ações saírem";
+  gestos.forEach((g, i) => {
+    const sel = document.querySelector(`#gesto-${i} select`);
+    const atual = acoes[i] || completa({});
+    sel.innerHTML = "";
+    sel.add(new Option("— nenhuma —", JSON.stringify(completa({}))));
+    let achou = atual.t === "n";
+    for (const [grupo, lista] of PRONTAS) {
+      const og = document.createElement("optgroup"); og.label = grupo;
+      for (const [nome, pronta] of lista) {
+        const o = new Option(nome, JSON.stringify(completa(pronta)));
+        if (mesma(atual, pronta)) { o.selected = true; achou = true; }
+        og.append(o);
+      }
+      sel.append(og);
+    }
+    if (!achou) sel.add(new Option(nomeDaAcao(atual), JSON.stringify(atual), true, true));
+    sel.add(new Option("Outro atalho…", "atalho"));
+    sel.add(new Option("Digitar um texto…", "texto"));
+    sel.dataset.antes = sel.value;
+  });
+}
+
+async function escolhe(i, valor) {
+  const sel = document.querySelector(`#gesto-${i} select`);
+  let acao;
+  if (valor === "atalho") acao = await pedeAtalho(gestos[i].rotulo);
+  else if (valor === "texto") acao = await pedeTexto(gestos[i].rotulo, acoes[i] && acoes[i].t === "x" ? acoes[i].x : "");
+  else acao = JSON.parse(valor);
+  if (!acao) { sel.value = sel.dataset.antes; return; }
+  await manda("/acao", { i, acao });       // a placa guarda e responde com a lista nova, que redesenha os menus
+}
+
+// Um diálogo para duas perguntas: apertar um atalho, ou escrever um texto. Resolve com a ação, ou null.
+function pergunta(titulo, texto, comEntrada, aoAbrir) {
+  return new Promise((resolve) => {
+    const d = $("dialogo");
+    $("dialogo-titulo").textContent = titulo;
+    $("dialogo-texto").textContent = texto;
+    $("capturado").textContent = "";
+    $("capturado").hidden = comEntrada;
+    $("dialogo-entrada").hidden = !comEntrada;
+    let resposta = null;
+    const fecha = (valor) => { resposta = valor; d.close(); };
+    const limpaTudo = aoAbrir((valor) => { resposta = valor; }, fecha);
+    $("dialogo-ok").onclick = () => fecha(resposta);
+    $("dialogo-cancela").onclick = () => fecha(null);
+    d.onclose = () => { if (limpaTudo) limpaTudo(); resolve(resposta); };
+    d.oncancel = () => { resposta = null; };
+    d.showModal();
+  });
+}
+
+function pedeAtalho(rotulo) {
+  return pergunta(`Atalho para ${rotulo}`, "Aperte a combinação de teclas. Atalhos que o navegador ou o sistema pegam para si (⌘W, ⌘Q, ⌘Tab) estão na lista de prontos.", false, (guarda) => {
+    const ouve = (e) => {
+      if (e.code === "Escape" || e.target.tagName === "BUTTON" && (e.code === "Enter" || e.code === "Space")) return;
+      e.preventDefault(); e.stopPropagation();
+      const k = TECLAS[e.code];
+      if (!k) return;                                   // só modificador, ou tecla que a placa não conhece
+      const acao = completa({ t: "k", k, m: (e.ctrlKey ? 1 : 0) | (e.shiftKey ? 2 : 0) | (e.altKey ? 4 : 0) | (e.metaKey ? 8 : 0) });
+      $("capturado").textContent = nomeDaAcao(acao);
+      guarda(acao);
+    };
+    addEventListener("keydown", ouve, true);
+    setTimeout(() => $("dialogo-ok").focus(), 0);       // Enter depois do atalho confirma, em vez de cancelar
+    return () => removeEventListener("keydown", ouve, true);
+  });
+}
+
+function pedeTexto(rotulo, antes) {
+  return pergunta(`Texto para ${rotulo}`, "A placa digita este texto (até 40 letras, sem acentos: o teclado USB supõe o layout americano).", true, (guarda, fecha) => {
+    const entrada = $("dialogo-entrada");
+    entrada.value = antes;
+    const le = () => guarda(entrada.value ? completa({ t: "x", x: entrada.value }) : null);
+    entrada.oninput = le;
+    entrada.onkeydown = (e) => { if (e.key === "Enter") { le(); fecha(entrada.value ? completa({ t: "x", x: entrada.value }) : null); } };
+    le();
+    setTimeout(() => entrada.focus(), 0);
+  });
+}
+
+$("pausa").onchange = (e) => manda("/pausa", { pausado: e.target.checked });
+
+function mostraGesto(msg) {
+  const nome = $("ultimo-nome"), acao = $("ultimo-acao");
+  const rotulo = (id) => (gestos.find((g) => g.id === id) || { rotulo: id }).rotulo;
+  desenhaForma(msg.pts || []);
+  if (msg.nome === "nada") {
+    nome.className = "nada";
+    nome.textContent = "não reconheci";
+    acao.textContent = msg.palpite && msg.palpite !== "nada" ? `parecia ${rotulo(msg.palpite)}, com ${Math.round(msg.p * 100)}% de certeza`
+      : msg.n < 8 ? "movimento curto demais" : "não é nenhum dos gestos";
+  } else {
+    nome.className = "";
+    nome.textContent = rotulo(msg.nome);
+    const a = acoes[msg.i] || completa({});
+    acao.textContent = `${Math.round(msg.p * 100)}% de certeza · ` + (a.t === "n" ? "sem ação definida"
+      : msg.agiu ? `executou: ${nomeDaAcao(a)}`
+      : $("pausa").checked ? `pausado (seria: ${nomeDaAcao(a)})`
+      : `${nomeDaAcao(a)} não saiu: USB nativa desligada`);
+    const linha = $("gesto-" + msg.i);
+    if (linha) { linha.classList.add("aceso"); setTimeout(() => linha.classList.remove("aceso"), 250); }
+  }
+  const como = $("ensinar").value;
+  if (como && msg.pts && msg.pts.some((v) => v !== 0)) {
+    manda("/exemplo", { rotulo: como, pts: msg.pts }).then((r) => {
+      if (r) $("ensinados").textContent = `${r.total} exemplo(s) de "${rotulo(como)}" gravados. Depois rode mesa.py gestos e grave a placa de novo.`;
+    });
+  }
+}
+
+// O gesto como a rede o viu: 16 pontos, centrados e do mesmo tamanho.
+function desenhaForma(pts) {
+  const { c, w, h } = prepara($("ultimo-forma"));
+  c.clearRect(0, 0, w, h);
+  if (pts.length < 4 || !pts.some((v) => v !== 0)) return;
+  const n = Math.floor((pts.length - 1) / 2);
+  const px = (i) => w / 2 + pts[2 * i] * (w - 10), py = (i) => h / 2 - pts[2 * i + 1] * (h - 10);
+  c.strokeStyle = cor("--traco"); c.lineWidth = 2; c.lineCap = "round"; c.lineJoin = "round";
+  c.beginPath(); c.moveTo(px(0), py(0));
+  for (let i = 1; i < n; i++) c.lineTo(px(i), py(i));
+  c.stroke();
+  c.fillStyle = cor("--ok"); c.beginPath(); c.arc(px(0), py(0), 3, 0, 2 * Math.PI); c.fill();
+}
+
+// ---- botões -----------------------------------------------------------------
+function limpa() { tracos = []; atual = null; }
+$("limpar").onclick = limpa;
+$("modo").onchange = () => { limpa(); filtrado = null; };
+addEventListener("keydown", (e) => {
+  if ($("dialogo").open || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName) || e.metaKey || e.ctrlKey) return;
+  if (e.key === "c" || e.key === "C") limpa();
+});
+
+$("salvar").onclick = () => {
+  const a = document.createElement("a");
+  a.download = `bip-mesa-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.png`;
+  a.href = $("mesa").toDataURL("image/png");
+  a.click();
+};
+
+const eventos = new EventSource("/eventos");
+eventos.onmessage = (e) => recebe(JSON.parse(e.data));
+eventos.onerror = () => {
+  $("estado").className = "caido"; $("estado").textContent = "app parado";
+  avisa("o app parou: rode mesa.py app de novo", true);
+};
+requestAnimationFrame(quadro);
+</script>
+</body>
+</html>

@@ -1,0 +1,8 @@
+# Ferramentas do computador (tools/mesa.py): coleta, treino e o app no navegador.
+numpy
+scipy
+scikit-learn
+matplotlib
+pyserial
+# só para rodar os testes (tests/test_mesa.py)
+pytest

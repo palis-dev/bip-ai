@@ -38,3 +38,11 @@ data/casa/
 data/malha/
 # imagem de conferência do rosto no OLED (gerada por ./scripts/malha-firmware --rosto)
 firmware/bip_mesh/preview/rosto.png
+
+# bip-mesa: o que cada pessoa gera na própria mesa (coleta, gestos gravados, figuras) e os renders dos vídeos
+firmware/bip_mesa/dados/coleta*.csv
+firmware/bip_mesa/dados/gestos_reais.csv
+firmware/bip_mesa/dados/calibracao.png
+firmware/bip_mesa/reel/media/
+firmware/bip_mesa/reel/*.mp4
+firmware/bip_mesa/reel/dataset_gestos.csv
