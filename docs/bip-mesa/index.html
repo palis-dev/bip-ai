@@ -78,9 +78,8 @@ code, kbd { font-family: var(--mono); font-size: .86em; }
 /* ------------------------------------------------------------ abertura */
 .abertura { display: grid; grid-template-columns: minmax(0, .92fr) minmax(0, 1.08fr); gap: clamp(20px, 4vw, 56px); align-items: center; padding-block: clamp(12px, 3vw, 36px) clamp(36px, 6vw, 80px); }
 .abertura > div:first-child { container-type: inline-size; }
-/* duas colunas: quatro linhas curtas; uma coluna larga: cada frase numa linha */
-.abertura h1 { font-size: clamp(3rem, 21cqi, 6.8rem); text-transform: uppercase; }
-.abertura h1 span { display: block; }
+/* duas colunas e celular: quatro linhas curtas, a palavra mais larga cabendo na coluna; uma coluna larga: duas linhas */
+.abertura h1 { font-size: clamp(3rem, 20cqi, 6.8rem); text-transform: uppercase; }
 .abertura .resumo { font-size: clamp(1.1rem, 1.6vw, 1.3rem); max-width: 34ch; margin-top: 26px; }
 .botoes { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 30px; }
 .botao { display: inline-flex; align-items: center; gap: 9px; min-height: 50px; padding: 0 22px; border-radius: 6px; font-weight: 600; font-size: 17px; text-decoration: none; background: var(--papel); color: var(--tinta); border: 2px solid var(--papel); }
@@ -105,10 +104,10 @@ code, kbd { font-family: var(--mono); font-size: .86em; }
 .gestos button[aria-pressed="true"] { background: var(--traco); color: var(--tinta); }
 .gestos svg { width: 100%; height: 100%; }
 .dica { margin-top: 10px; font-size: 15px; color: rgba(243, 246, 250, .86); }
-@media (max-width: 560px) { .abertura h1.titulo { font-size: 20.5cqi; } }
+@media (max-width: 560px) { .abertura h1.titulo { font-size: 20cqi; } }
 @media (max-width: 900px) {
   .abertura { grid-template-columns: 1fr; }
-  .abertura h1 { font-size: 12.4cqi; }
+  .abertura h1 { font-size: 11.6cqi; }
   .abertura .resumo { max-width: 46ch; }
 }
 
@@ -214,7 +213,7 @@ footer a { text-underline-offset: 3px; }
 <main>
 <div class="largura abertura">
   <div>
-    <h1 class="titulo"><span>Desenhe um círculo.</span><span>A música pausa.</span></h1>
+    <h1 class="titulo">Crie seu próprio deck por movimentos</h1>
     <p class="resumo">Um deck de atalhos sem botões: uma placa lisa de 10 cm, dois sensores de distância a laser e uma rede neural que roda dentro de um ESP32-S3. Para o computador, é só um teclado USB.</p>
     <div class="botoes">
       <a class="botao" href="#monte">Monte o seu</a>
