@@ -305,7 +305,6 @@ O sinal de volta de cada sensor (quanta luz retornou) entra como entrada só se 
 | `tools/gestos.py` | os gestos sintéticos, o treino e a versão em Python do que a placa faz |
 | `tools/app.html` | a página do app (o servidor está no `mesa.py`, só com a biblioteca padrão e o pyserial) |
 | `dados/` | a folha de pontos, a figura dos gestos e o que você coletar (fora do git) |
-| `reel/` | as animações em Manim usadas no vídeo do projeto |
 | `../../cad/BipMesa` | a base impressa: script do Fusion, STL e 3MF |
 | `../../tests/test_mesa.py` | os testes |
 
