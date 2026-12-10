@@ -5,7 +5,7 @@ LLM local (Qwen3.5) + memória como grafo de conhecimento (uma fonte da verdade 
 ## Começar no Mac (5 minutos)
 
 ```bash
-git clone https://github.com/LeonardoPalis/bip-ai.git
+git clone https://github.com/palis-dev/bip-ai.git
 cd bip-ai
 ./scripts/setup_mac.sh      # Ollama + modelos (qwen3.5:4b, qwen3.5:2b, embeddinggemma) + venv + treino do roteador
 ./scripts/robo              # conversa por texto
